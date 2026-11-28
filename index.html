@@ -11,6 +11,7 @@
 <!-- Bibliothèques externes verrouillées par empreinte (SRI) : le navigateur refuse tout fichier modifié -->
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js" integrity="sha384-OJTwghM0Gh3Zc+gmd6l0lz1pFw9KuHHq0mSEZgmQEKgMnuSWWDb3bU9KzuD7w2hU" crossorigin="anonymous"></script>
+<script src="./vendor/jspdf-4.2.1.umd.min.js"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
 <style>
 :root{--safe-b:env(safe-area-inset-bottom,0px)}
@@ -209,13 +210,13 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
       <fieldset class="space-y-3">
         <legend class="sec-title mb-3"><b>3</b>Reçu et explication</legend>
         <div class="space-y-2">
-          <span class="lbl">Photo ou PDF du reçu <span class="font-normal text-slate-400">(PDF : 4 Mo max)</span> <span id="photo-hint" class="font-normal text-slate-400"></span></span>
+          <span class="lbl">Photo ou PDF du reçu <span class="font-normal text-slate-400">(converti en PDF au besoin, 4 Mo max)</span> <span id="photo-hint" class="font-normal text-slate-400"></span></span>
           <div class="grid grid-cols-2 md:flex gap-2">
             <button type="button" id="cam-btn" class="btn bg-blue-600 hover:bg-blue-700 text-white h-12 md:h-11 px-4 text-sm"><i class="fa-solid fa-camera"></i>Prendre une photo</button>
             <label for="exp-photo" class="btn bg-blue-50 hover:bg-blue-100 text-blue-700 h-12 md:h-11 px-4 text-sm cursor-pointer"><i class="fa-solid fa-paperclip"></i>Choisir un fichier</label>
           </div>
           <input type="file" id="exp-camera" accept="image/*" capture="environment" class="hidden">
-          <input type="file" id="exp-photo" accept="image/*,application/pdf" class="hidden">
+          <input type="file" id="exp-photo" accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
           <div id="file-name" class="hidden text-xs text-slate-500"></div>
           <img id="receipt-preview" alt="Aperçu du reçu" class="hidden max-h-48 rounded-xl border border-slate-200 p-1 bg-white">
         </div>
@@ -322,7 +323,7 @@ const cleanName = n => n.replace(/[\\\/:*?"<>|#%~]/g, "-").replace(/\s+/g, " ").
 const folderName = n => cleanName(n).replace(/[. ]+$/, "").slice(0, 80) || "Sans nom";
 // Nom du fichier : Date_Type de dépense_Description
 // Nom du fichier : personnel = Date_Type_Description ; travail = Date_Description
-const buildFileName = r => cleanName(CFG().fileParts.map(k => r[k]).filter(Boolean).join("_")).slice(0, 100) + (r.isPdf ? ".pdf" : ".jpg");
+const buildFileName = r => cleanName(CFG().fileParts.map(k => r[k]).filter(Boolean).join("_")).slice(0, 100) + ".pdf";
 
 let expenses = [], events = [], etag = null, editingId = null, viewerUrl = null;
 let loadingData = false, dataReady = false, mutationPending = false;
@@ -616,34 +617,80 @@ async function fetchRate() {
 }
 
 // ---------- Fichier du reçu ----------
+const MAX_RECEIPT_BYTES = 4 * 1024 * 1024;
+const isPdfFile = file => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+const isImageFile = file => file.type.startsWith("image/") ||
+  (!file.type && /\.(?:avif|bmp|gif|hei[cf]|jpe?g|png|webp)$/i.test(file.name));
 const getFile = () => $("exp-camera").files[0] || $("exp-photo").files[0];
 $("cam-btn").addEventListener("click", () => $("exp-camera").click());
 ["exp-camera", "exp-photo"].forEach(id => $(id).addEventListener("change", e => {
   if (e.target.files[0]) $(id === "exp-camera" ? "exp-photo" : "exp-camera").value = ""; // garde un seul fichier
   const f = getFile(), p = $("receipt-preview"), fn = $("file-name");
-  fn.classList.toggle("hidden", !f); fn.innerHTML = f ? `<i class="fa-solid ${f.type === "application/pdf" ? "fa-file-pdf text-red-500" : "fa-image text-blue-500"} mr-1.5"></i>${esc(f.name)}` : "";
-  if (!f || !f.type.startsWith("image/")) { p.classList.add("hidden"); return; }
-  p.src = URL.createObjectURL(f); p.classList.remove("hidden");
+  fn.classList.toggle("hidden", !f); fn.innerHTML = f ? `<i class="fa-solid ${isPdfFile(f) ? "fa-file-pdf text-red-500" : "fa-image text-blue-500"} mr-1.5"></i>${esc(f.name)}` : "";
+  clearReceiptPreview();
+  if (!f || !isImageFile(f) || isPdfFile(f)) return;
+  previewUrl = URL.createObjectURL(f);
+  p.src = previewUrl; p.classList.remove("hidden");
 }));
-function compressImage(file) {
-  return new Promise((resolve, reject) => {
+let previewUrl = null;
+function clearReceiptPreview() {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  const preview = $("receipt-preview");
+  preview.removeAttribute("src");
+  preview.classList.add("hidden");
+}
+async function prepareReceipt(file) {
+  if (isPdfFile(file)) {
+    if (file.size > MAX_RECEIPT_BYTES) throw new Error("Ce PDF dépasse 4 Mo.");
+    if (await file.slice(0, 5).text() !== "%PDF-") throw new Error("Ce fichier n’est pas un PDF valide.");
+    return file.type === "application/pdf" ? file : new Blob([file], { type: "application/pdf" });
+  }
+  if (!isImageFile(file)) throw new Error("Choisis une image ou un fichier PDF.");
+  if (!window.jspdf?.jsPDF) throw new Error("La conversion en PDF est indisponible. Recharge la page.");
+
+  const url = URL.createObjectURL(file);
+  try {
     const img = new Image();
-    img.onload = () => {
-      let w = img.width, h = img.height; if (w > 1500) { h *= 1500 / w; w = 1500; }
-      const c = document.createElement("canvas"); c.width = w; c.height = h;
-      c.getContext("2d").drawImage(img, 0, 0, w, h);
-      c.toBlob(b => b ? resolve(b) : reject(new Error("Compression impossible")), "image/jpeg", 0.75);
-    };
-    img.onerror = () => reject(new Error("Image illisible"));
-    img.src = URL.createObjectURL(file);
-  });
+    img.src = url;
+    try { await img.decode(); }
+    catch (_) { throw new Error("Cette image est illisible sur cet appareil. Essaie une photo JPEG ou PNG."); }
+
+    const scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("La conversion de l’image en PDF a échoué.");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const pdf = new window.jspdf.jsPDF({
+      orientation: canvas.width > canvas.height ? "landscape" : "portrait",
+      unit: "mm",
+      format: "letter"
+    });
+    const page = pdf.internal.pageSize;
+    const margin = 8;
+    const fit = Math.min((page.getWidth() - 2 * margin) / canvas.width,
+      (page.getHeight() - 2 * margin) / canvas.height);
+    const width = canvas.width * fit, height = canvas.height * fit;
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.88), "JPEG",
+      (page.getWidth() - width) / 2, (page.getHeight() - height) / 2, width, height);
+    const receipt = pdf.output("blob");
+    if (receipt.size > MAX_RECEIPT_BYTES) throw new Error("Le PDF converti dépasse 4 Mo.");
+    return receipt;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 // ---------- Formulaire ----------
 function resetForm(keepEvent = "", keepProject = "") {
   invalidateRateLookup();
   editingId = null; $("expense-form").reset(); buildProjectSelect(keepProject); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
-  $("receipt-preview").classList.add("hidden"); $("file-name").classList.add("hidden"); $("form-title").textContent = "Ajouter une dépense";
+  clearReceiptPreview(); $("file-name").classList.add("hidden"); $("form-title").textContent = "Ajouter une dépense";
   $("submit-btn").textContent = "Enregistrer la dépense"; $("cancel-btn").classList.add("hidden"); $("photo-hint").textContent = "";
   applyModes();
 }
@@ -659,7 +706,7 @@ function startEdit(id) {
   $("rate-status").textContent = e.fxRate ? (e.fxRateSource === "manuel" ? "Taux saisi manuellement." : `Banque du Canada, taux du ${fmtDate(e.fxRateDate)}.`) : "";
   taxForced = false; $("tax-mode").disabled = false;
   $("tax-mode").value = (e.tps || e.tvq) ? "included" : "excluded"; $("exp-amount").value = e.total; $("exp-tip").value = e.tip ? e.tip.toFixed(2) : "";
-  $("exp-note").value = e.note || ""; $("exp-photo").value = ""; $("exp-camera").value = ""; $("receipt-preview").classList.add("hidden"); $("file-name").classList.add("hidden");
+  $("exp-note").value = e.note || ""; $("exp-photo").value = ""; $("exp-camera").value = ""; clearReceiptPreview(); $("file-name").classList.add("hidden");
   $("photo-hint").textContent = e.photoId ? "(laisser vide pour garder le reçu actuel)" : "";
   $("form-title").textContent = "Modifier la dépense"; $("submit-btn").textContent = "Enregistrer les modifications"; $("cancel-btn").classList.remove("hidden");
   applyModes(); setTab("form"); $("expense-form").closest("section").scrollIntoView({ behavior: "smooth" });
@@ -708,7 +755,6 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   if (!(total > 0)) return alert(isFx && !isCashFx ? "Entre le montant facturé sur la carte de crédit en $ CA." : "Entre le montant de la dépense.");
   if (!file && !existing && !isKm) return alert("Ajoute une photo ou un PDF du reçu.");
   if (num($("exp-tip").value) > num($("exp-amount").value)) return alert("Le pourboire ne peut pas dépasser le montant total.");
-  if (file && file.type === "application/pdf" && file.size > 4 * 1024 * 1024) return alert("Ce PDF dépasse 4 Mo. Réduis-le ou prends-le en photo.");
   // Détection de doublon : même date et même montant
   const dups = expenses.filter(x => x.id !== editingId && x.date === dateV && Math.abs((x.total || 0) - total) < 0.005);
   if (dups.length && !confirm("Attention, doublon possible. Cette dépense ressemble à :\n\n" +
@@ -727,8 +773,8 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   const backup = expenses.slice(), backupEvents = events.slice(), backupProjects = projects.slice();
   try {
     if (file) {
-      const pdf = file.type === "application/pdf", body = pdf ? file : await compressImage(file);
-      rec.isPdf = pdf;
+      const body = await prepareReceipt(file);
+      rec.isPdf = true;
       Object.assign(rec, await uploadReceipt(body, buildFileName(rec)));
     }
     if (!events.includes(evName)) events.push(evName);

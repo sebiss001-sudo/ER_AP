@@ -8,7 +8,7 @@ GitHub Pages publie `index.html` depuis la racine de `main`. L’URL de la page 
 
 ## Données et récupération
 
-Dans OneDrive, le dossier de l’application contient `depenses.json` et `Travail/depenses-travail.json`. Les nouveaux reçus vont dans `Reçus personnels` ou `Reçus de travail`. Les reçus existants restent à leur emplacement. Les dépenses référencent les reçus par leur ID OneDrive.
+Dans OneDrive, le dossier de l’application contient `depenses.json` et `Travail/depenses-travail.json`. Les nouveaux reçus vont dans `Reçus personnels` ou `Reçus de travail`. Les photos et images prises en charge par le navigateur sont converties en PDF sur l’appareil avant le transfert vers OneDrive. Les PDF d’origine sont conservés tels quels, jusqu’à 4 Mo. Les reçus existants restent à leur emplacement et dans leur format d’origine. Dans Excel, les reçus PDF sont des liens OneDrive et les anciennes photos restent intégrées au classeur. Les dépenses référencent les reçus par leur ID OneDrive.
 
 Sauvegarder le dossier complet, y compris les deux fichiers JSON et les anciens dossiers de reçus. En cas de suppression accidentelle, vérifier la corbeille OneDrive et l’historique des versions du fichier JSON correspondant. Avant de restaurer une version, conserver une copie de la version actuelle et fermer les autres onglets de l’application.
 
@@ -20,4 +20,5 @@ Si un enregistrement échoue après le téléversement d’un reçu, recharger l
 - Renommer un rapport existant et ouvrir un ancien reçu. Supprimer un rapport de test et vérifier les reçus des autres rapports.
 - Dans deux onglets, modifier le même rapport et vérifier que le conflit déclenche un rechargement.
 - Lors d’une recherche de taux de change, saisir un taux manuel et vérifier qu’il reste sélectionné après la réponse.
+- Joindre une photo, une image et un PDF, puis vérifier les fichiers et les aperçus OneDrive. Vérifier que les formats non pris en charge sont refusés.
 - Exporter un rapport de chaque mode et ouvrir le classeur Excel.
