@@ -179,7 +179,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
             <select id="exp-event" class="inp"></select>
             <input id="exp-event-new" placeholder="Nom du nouvel événement" class="inp hidden mt-2">
           </div>
-          <div id="km-wrap" class="hidden col-span-2 md:col-span-1"><label class="lbl" for="exp-km">Distance parcourue (km)</label><input type="number" inputmode="decimal" step="0.1" min="0" id="exp-km" placeholder="ex: 124" class="inp"></div>
+          <div id="km-wrap" class="hidden col-span-2 md:col-span-1"><label class="lbl" for="exp-km">Distance parcourue (km)</label><input type="number" inputmode="decimal" step="0.1" min="0" id="exp-km" placeholder="ex: 124" class="inp"><button id="km-rate-btn" type="button" class="mt-2 text-sm font-semibold text-blue-700 hover:underline disabled:opacity-50">Modifier le taux annuel</button></div>
           <div class="col-span-2 md:col-span-2"><label class="lbl" for="exp-desc">Description <span class="font-normal text-slate-400">(facultatif)</span></label><input id="exp-desc" placeholder="ex: café" class="inp"></div>
         </div>
       </fieldset>
@@ -189,7 +189,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
         <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
           <div id="payment-wrap"><label class="lbl" for="exp-payment">Payé par</label><select id="exp-payment" class="inp"><option value="card">Carte</option><option value="cash">Argent</option></select></div>
           <div id="currency-wrap"><label class="lbl" for="exp-currency">Devise du reçu</label><select id="exp-currency" class="inp"><option value="CAD">$ CA</option><option value="USD">$ US</option><option value="EUR">€ (euro)</option></select></div>
-          <div id="tax-wrap" class="col-span-2 md:col-span-1"><label class="lbl" for="tax-mode">Mode de taxes</label><select id="tax-mode" class="inp"><option value="included">Taxes incluses (QC)</option><option value="excluded">Sans taxe / hors QC</option></select></div>
+          <div id="tax-wrap" class="col-span-2 md:col-span-1"><label class="lbl" for="tax-mode">Mode de taxes</label><select id="tax-mode" class="inp"><option value="qc">Taxes Incluses (QC)</option><option value="ca">Taxes Incluses (CA)</option><option value="none">Sans taxes (hors CA)</option></select></div>
           <div id="usd-wrap" class="hidden col-span-2 md:col-span-1"><label id="fx-label" class="lbl" for="exp-usd">Montant sur le reçu ($ US)</label><input type="number" inputmode="decimal" step="0.01" min="0" id="exp-usd" class="inp" placeholder="0.00"></div>
           <div id="rate-wrap" class="hidden col-span-2 md:col-span-1">
             <label id="rate-label" class="lbl" for="exp-rate">Taux de change</label>
@@ -340,7 +340,7 @@ const MODES = {
     kmRate: 0.72, tipTypes: ["Taxi", "Repas"], fileParts: ["date", "desc"], paidFeature: true,
     g: { label: "Numéro de rapport", un: "un numéro de rapport", le: "le numéro de rapport", Le: "Le numéro de rapport", sel: "Choisir un numéro de rapport…", nouveau: "➕ Nouveau numéro de rapport…", ph: "Nouveau numéro de rapport", done: "Numéro de rapport", nom: "le nouveau numéro de rapport" } }
 };
-let mode = "personal", projects = [], paid = Object.create(null); // paid : { "numéro de rapport": "date où il a été marqué payé" }
+let mode = "personal", projects = [], kmRates = {}, paid = Object.create(null); // paid : { "numéro de rapport": "date où il a été marqué payé" }
 const CFG = () => MODES[mode];
 const encPath = p => p.split("/").map(encodeURIComponent).join("/");
 const app = new msal.PublicClientApplication({
@@ -387,7 +387,7 @@ async function chooseMode(m) {
   paid = Object.create(null); $("show-paid").checked = false;
   history.replaceState(null, "", "#" + c.hash); // le lien peut être mis en favori
   // Remise à zéro complète : aucune donnée d'un rapport ne passe dans l'autre
-  expenses = []; events = []; projects = []; etag = null; cf = {};
+  expenses = []; events = []; projects = []; kmRates = {}; etag = null; cf = {};
   document.querySelectorAll("[data-f]").forEach(el => el.value = "");
   $("filter-period").value = "ytd"; $("filter-month").value = todayStr().slice(0, 7); $("month-wrap").classList.add("hidden");
   resetForm();
@@ -422,16 +422,18 @@ async function loadData() {
     }
     etag = meta.eTag;
     expenses = j.expenses; events = j.events || []; paid = Object.assign(Object.create(null), j.paid); projects = j.projects || [];
+    kmRates = Object.fromEntries(Object.entries(j.kmRates || {}).filter(([year, rate]) =>
+      /^\d{4}$/.test(year) && Number.isFinite(rate) && rate > 0));
     expenses.forEach(e => { e.type = TYPE_RENAMES[e.type] || e.type; if (e.desc === undefined) e.desc = e.supplier || ""; e.tip = e.tip || 0;
       e.currency = e.currency || "CAD"; e.payment = e.payment || "card";
       if (e.currency !== "CAD" && e.fxAmount == null) e.fxAmount = e.usd || 0; });
-  } catch (e) { if (e.status === 404) { etag = null; expenses = []; events = []; paid = Object.create(null); projects = []; } else throw e; }
+  } catch (e) { if (e.status === 404) { etag = null; expenses = []; events = []; paid = Object.create(null); projects = []; kmRates = {}; } else throw e; }
 }
 async function saveData() {
   const h = { "Content-Type": "application/json" };
   if (etag) h["If-Match"] = etag; // refuse d'écraser une version plus récente
   if (CFG().root) await ensureRootFolder(CFG().root);
-  const r = await graph("/special/approot:/" + encPath(CFG().file) + ":/content", { method: "PUT", headers: h, body: JSON.stringify({ version: 3, events, expenses, paid, projects }) });
+  const r = await graph("/special/approot:/" + encPath(CFG().file) + ":/content", { method: "PUT", headers: h, body: JSON.stringify({ version: 4, events, expenses, paid, projects, kmRates }) });
   etag = (await r.json()).eTag;
 }
 // Les reçus sont identifiés par leur ID OneDrive. Les anciens liens restent valides.
@@ -485,7 +487,7 @@ async function refresh() {
   loadingData = true; dataReady = false;
   const msg = (t, c) => { const h = `<div class="py-12 text-center text-sm ${c}">${t}</div>`; $("expenses-table-body").innerHTML = `<tr><td colspan="11">${h}</td></tr>`; $("expenses-cards").innerHTML = h; };
   msg(`<i class="fa-solid fa-spinner fa-spin mr-2"></i>Chargement…`, "text-slate-400");
-  try { await loadData(); buildEventSelect(); buildProjectSelect(); rebuildFilters(); render(); dataReady = true; }
+  try { await loadData(); buildEventSelect(); buildProjectSelect(); rebuildFilters(); render(); dataReady = true; if ($("exp-type").value === KM) applyModes(); }
   catch (e) { msg("Impossible de charger les dépenses : " + esc(e.message), "text-red-500"); }
   finally { loadingData = false; }
 }
@@ -519,18 +521,47 @@ function buildTypeSelect(sel = "") {
 }
 
 // ---------- Taxes (le pourboire est retiré avant le calcul) ----------
+function taxModeFor(e) {
+  if (["qc", "ca", "none"].includes(e.taxMode)) return e.taxMode;
+  if (e.tvq) return "qc";
+  return e.tps ? "ca" : "none";
+}
+function taxBreakdown(total, tip, taxMode) {
+  const base = r2(total - tip);
+  if (taxMode === "qc") {
+    const subtotal = r2(base / 1.14975), tps = r2(subtotal * 0.05);
+    return { subtotal, tps, tvq: r2(base - subtotal - tps) };
+  }
+  if (taxMode === "ca") {
+    const subtotal = r2(base / 1.05);
+    return { subtotal, tps: r2(base - subtotal), tvq: null };
+  }
+  return { subtotal: base, tps: null, tvq: null };
+}
 function calculateTaxes() {
-  const amount = num($("exp-amount").value), mode = $("tax-mode").value;
-  const base = r2(amount - num($("exp-tip").value));
-  let sub = base, tps = 0, tvq = 0;
-  if (mode === "included") { sub = r2(base / 1.14975); tps = r2(sub * 0.05); tvq = r2(base - sub - tps); }
-  $("exp-subtotal").value = sub.toFixed(2); $("exp-tps").value = tps.toFixed(2); $("exp-tvq").value = tvq.toFixed(2);
+  const values = taxBreakdown(num($("exp-amount").value), num($("exp-tip").value), $("tax-mode").value);
+  $("exp-subtotal").value = values.subtotal.toFixed(2);
+  for (const key of ["tps", "tvq"]) {
+    const field = $("exp-" + key);
+    field.disabled = values[key] === null;
+    field.value = values[key] === null ? "" : values[key].toFixed(2);
+  }
 }
 ["exp-amount", "exp-tip"].forEach(id => $(id).addEventListener("input", calculateTaxes));
 $("tax-mode").addEventListener("change", calculateTaxes);
 
-// ---------- Kilométrage et dépenses en $ US ----------
-let taxForced = false;
+// ---------- Kilométrage et devises étrangères ----------
+let previousTaxMode = null;
+const expenseYear = date => (date || "").split("-")[0];
+const annualKmRate = year => kmRates[year] ?? CFG().kmRate;
+const savedKmRate = e => e.kmRate > 0 ? e.kmRate : (e.km > 0 && e.total > 0 ? e.total / e.km : CFG().kmRate);
+const fmtKmRate = rate => rate.toLocaleString("fr-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 4 });
+function formKmRate() {
+  const year = expenseYear($("exp-date").value);
+  const existing = editingId ? expenses.find(e => e.id === editingId) : null;
+  if (existing?.km > 0 && expenseYear(existing.date) === year) return savedKmRate(existing);
+  return annualKmRate(year);
+}
 function tipAllowed() {
   const t = $("exp-type").value, tt = CFG().tipTypes;
   return t !== KM && $("exp-currency").value === "CAD" && (!tt || tt.includes(t));
@@ -550,18 +581,32 @@ function applyModes() {
   if (!tipOk) $("exp-tip").value = "";
   $("tax-wrap").classList.toggle("hidden", km || fx);
   $("tax-box").classList.toggle("hidden", km || fx);
-  if (km || fx) { $("exp-tip").value = ""; $("tax-mode").value = "excluded"; $("tax-mode").disabled = true; taxForced = true; }
-  else { $("tax-mode").disabled = false; if (taxForced) { $("tax-mode").value = "included"; taxForced = false; } }
+  const taxSelect = $("tax-mode");
+  if (km || fx) {
+    if (previousTaxMode === null) previousTaxMode = taxSelect.value;
+    taxSelect.value = "none";
+    taxSelect.disabled = true;
+  } else {
+    taxSelect.disabled = false;
+    if (previousTaxMode !== null) taxSelect.value = previousTaxMode;
+    previousTaxMode = null;
+  }
   $("fx-label").textContent = `Montant sur le reçu (${CUR_LABEL[cur] || ""})`;
   $("rate-label").textContent = `Taux de change (1 ${CUR_LABEL[cur] || ""} = ? $ CA)`;
   $("exp-amount").readOnly = km || cashFx;
-  if (km) $("exp-amount").value = $("exp-km").value ? r2(num($("exp-km").value) * CFG().kmRate).toFixed(2) : "";
+  const kmRate = km ? formKmRate() : 0;
+  if (km) {
+    const year = expenseYear($("exp-date").value);
+    $("exp-amount").value = $("exp-km").value ? r2(num($("exp-km").value) * kmRate).toFixed(2) : "";
+    $("km-rate-btn").textContent = year ? `Modifier le taux de ${year} (${fmtKmRate(annualKmRate(year))}/km)` : "Modifier le taux annuel";
+    $("km-rate-btn").disabled = !year;
+  }
   if (cashFx) {
     if (!$("exp-rate").value && !rateLoading && rateTried !== $("exp-currency").value + $("exp-date").value) fetchRate();
     const a = num($("exp-usd").value), r = num($("exp-rate").value);
     $("exp-amount").value = a && r ? r2(a * r).toFixed(2) : "";
   }
-  $("amount-label").textContent = km ? `Montant (${fmt(CFG().kmRate)}/km)` : cashFx ? "Montant en $ CA (calculé)" : fx ? "Montant facturé sur la carte de crédit ($ CA)" : "Montant total payé ($)";
+  $("amount-label").textContent = km ? `Montant (${fmtKmRate(kmRate)}/km)` : cashFx ? "Montant en $ CA (calculé)" : fx ? "Montant facturé sur la carte de crédit ($ CA)" : "Montant total payé ($)";
   if (!editingId) $("photo-hint").textContent = km ? "(facultatif pour le kilométrage)" : "";
   calculateTaxes();
 }
@@ -689,6 +734,7 @@ async function prepareReceipt(file) {
 // ---------- Formulaire ----------
 function resetForm(keepEvent = "", keepProject = "") {
   invalidateRateLookup();
+  previousTaxMode = null;
   editingId = null; $("expense-form").reset(); buildProjectSelect(keepProject); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
   clearReceiptPreview(); $("file-name").classList.add("hidden"); $("form-title").textContent = "Ajouter une dépense";
   $("submit-btn").textContent = "Enregistrer la dépense"; $("cancel-btn").classList.add("hidden"); $("photo-hint").textContent = "";
@@ -704,8 +750,8 @@ function startEdit(id) {
   $("exp-usd").value = e.fxAmount ? e.fxAmount.toFixed(2) : ""; $("exp-km").value = e.km || "";
   $("exp-rate").value = e.fxRate ? e.fxRate.toFixed(4) : ""; rateInfo = e.fxRate ? { rate: e.fxRate, date: e.fxRateDate, source: e.fxRateSource } : null;
   $("rate-status").textContent = e.fxRate ? (e.fxRateSource === "manuel" ? "Taux saisi manuellement." : `Banque du Canada, taux du ${fmtDate(e.fxRateDate)}.`) : "";
-  taxForced = false; $("tax-mode").disabled = false;
-  $("tax-mode").value = (e.tps || e.tvq) ? "included" : "excluded"; $("exp-amount").value = e.total; $("exp-tip").value = e.tip ? e.tip.toFixed(2) : "";
+  previousTaxMode = null; $("tax-mode").disabled = false;
+  $("tax-mode").value = taxModeFor(e); $("exp-amount").value = e.total; $("exp-tip").value = e.tip ? e.tip.toFixed(2) : "";
   $("exp-note").value = e.note || ""; $("exp-photo").value = ""; $("exp-camera").value = ""; clearReceiptPreview(); $("file-name").classList.add("hidden");
   $("photo-hint").textContent = e.photoId ? "(laisser vide pour garder le reçu actuel)" : "";
   $("form-title").textContent = "Modifier la dépense"; $("submit-btn").textContent = "Enregistrer les modifications"; $("cancel-btn").classList.remove("hidden");
@@ -728,6 +774,23 @@ function withMutation(handler) {
     finally { mutationPending = false; }
   };
 }
+$("km-rate-btn").addEventListener("click", withMutation(async () => {
+  const year = expenseYear($("exp-date").value);
+  if (!/^\d{4}$/.test(year)) return alert("Choisis une date de dépense.");
+  const input = prompt(`Taux par kilomètre pour ${year} ($ CA). Ce taux s’applique aux nouvelles dépenses.`, String(annualKmRate(year)));
+  if (input === null) return;
+  const normalized = input.trim().replace(",", ".");
+  const rate = Number(normalized);
+  if (!/^\d+(\.\d{1,4})?$/.test(normalized) || !Number.isFinite(rate) || rate <= 0) {
+    return alert("Entre un taux positif avec au plus quatre décimales.");
+  }
+  const backup = kmRates;
+  kmRates = { ...kmRates, [year]: rate };
+  try { await saveData(); }
+  catch (e) { kmRates = backup; await handleConflict(e); return; }
+  applyModes();
+  toast(`Taux de ${year} enregistré`);
+}));
 $("expense-form").addEventListener("submit", withMutation(async () => {
   const file = getFile(), existing = editingId ? expenses.find(x => x.id === editingId) : null;
   let evName = $("exp-event").value;
@@ -762,12 +825,13 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
     "\n\nEnregistrer quand même?")) return;
 
   const btn = $("submit-btn"); btn.disabled = true; btn.textContent = "Enregistrement en cours…";
+  const taxMode = $("tax-mode").value, tip = tipAllowed() ? num($("exp-tip").value) : 0;
   const rec = {
     id: existing?.id || crypto.randomUUID(), date: $("exp-date").value, event: evName, ...(mode === "work" ? { project } : {}), type: $("exp-type").value, desc: $("exp-desc").value.trim(),
-    subtotal: num($("exp-subtotal").value), tps: num($("exp-tps").value), tvq: num($("exp-tvq").value), otherTax: 0,
-    tip: tipAllowed() ? num($("exp-tip").value) : 0, total, note: $("exp-note").value.trim(),
+    taxMode, ...taxBreakdown(total, tip, taxMode), otherTax: 0,
+    tip, total, note: $("exp-note").value.trim(),
     currency: cur, payment: pay, fxAmount: isFx ? num($("exp-usd").value) : 0, usd: cur === "USD" ? num($("exp-usd").value) : 0,
-    fxRate: isCashFx ? num($("exp-rate").value) : 0, fxRateDate: isCashFx ? (rateInfo?.date || dateV) : "", fxRateSource: isCashFx ? (rateInfo?.source || "manuel") : "", km: isKm ? num($("exp-km").value) : 0, kmRate: isKm ? CFG().kmRate : 0,
+    fxRate: isCashFx ? num($("exp-rate").value) : 0, fxRateDate: isCashFx ? (rateInfo?.date || dateV) : "", fxRateSource: isCashFx ? (rateInfo?.source || "manuel") : "", km: isKm ? num($("exp-km").value) : 0, kmRate: isKm ? formKmRate() : 0,
     photoId: existing?.photoId, photoUrl: existing?.photoUrl, photoName: existing?.photoName, isPdf: existing?.isPdf
   };
   const backup = expenses.slice(), backupEvents = events.slice(), backupProjects = projects.slice();
@@ -835,7 +899,7 @@ const typeIcon = t => `<i class="fa-solid ${TYPE_ICONS[t] || "fa-receipt"}"></i>
 const typeColor = t => TYPE_COLORS[t] || "bg-slate-100 text-slate-500";
 const fmtDate = d => { if (!d) return ""; const [y, m, j] = d.split("-").map(Number); return new Date(y, m - 1, j).toLocaleDateString("fr-CA", { day: "numeric", month: "short", year: "numeric" }); };
 const fxLine = e => e.currency && e.currency !== "CAD" ? fmtFx(e.fxAmount, e.currency) + (e.fxRate ? ` × ${fmtRate(e.fxRate)}` : "") : "";
-const kmLine = e => e.km ? `${esc(String(e.km).replace(".", ","))} km × ${fmt(e.kmRate || CFG().kmRate)}` : "";
+const kmLine = e => e.km ? `${esc(String(e.km).replace(".", ","))} km × ${fmtKmRate(savedKmRate(e))}` : "";
 const paidChip = e => paid[e.event] ? ` <span class="chip !bg-emerald-50 !text-emerald-700"><i class="fa-solid fa-check"></i>Payé</span>` : "";
 function render() {
   const data = getFiltered(), tb = $("expenses-table-body"), cards = $("expenses-cards");
@@ -848,8 +912,8 @@ function render() {
     <td class="px-3 py-3"><span class="chip ${typeColor(e.type)}">${typeIcon(e.type)}${esc(e.type || "-")}</span></td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-500 tabular-nums">${e.tip ? fmt(e.tip) : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">${fmt(e.total)}${fxLine(e) ? `<div class="text-xs font-normal text-slate-400">${esc(fxLine(e))}</div>` : ""}${e.payment === "cash" ? `<div class="text-[11px] font-semibold text-amber-600">Comptant</div>` : ""}</td>
-    <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${fmt(e.tps)}</td>
-    <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${fmt(e.tvq)}</td>
+    <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) !== "none" ? fmt(e.tps) : ""}</td>
+    <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) === "qc" ? fmt(e.tvq) : ""}</td>
     <td class="px-3 py-3 text-center">${e.photoId ? `<button data-view="${esc(e.id)}" title="Voir le reçu" class="btn w-8 h-8 bg-blue-50 text-blue-600 hover:bg-blue-100"><i class="fa-solid ${e.isPdf ? "fa-file-pdf" : "fa-image"}"></i></button>` : `<span class="text-slate-300">-</span>`}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right"><button data-edit="${esc(e.id)}" class="btn w-8 h-8 text-slate-500 hover:text-blue-600 hover:bg-blue-50" title="Modifier"><i class="fa-solid fa-pen"></i></button><button data-del="${esc(e.id)}" class="btn w-8 h-8 text-slate-400 hover:text-red-600 hover:bg-red-50" title="Supprimer"><i class="fa-solid fa-trash"></i></button></td></tr>`).join("")
     : `<tr><td colspan="11">${empty}</td></tr>`;
@@ -862,7 +926,7 @@ function render() {
       </div>
       <div class="flex justify-between gap-2 text-xs text-slate-500 mt-0.5">
         <div class="truncate">${mode === "work" && e.project ? `<span class="font-semibold text-violet-700">${esc(e.project)}</span> · ` : ""}${esc(fmtDate(e.date))} · ${esc(e.event || "-")}${paid[e.event] ? " · payé" : ""}</div>
-        ${e.currency !== "CAD" ? `<div class="whitespace-nowrap">${esc(fmtFx(e.fxAmount, e.currency))}</div>` : (e.tps || e.tvq) ? `<div class="whitespace-nowrap tabular-nums">TPS ${fmt(e.tps)} · TVQ ${fmt(e.tvq)}</div>` : ""}
+        ${e.currency !== "CAD" ? `<div class="whitespace-nowrap">${esc(fmtFx(e.fxAmount, e.currency))}</div>` : taxModeFor(e) !== "none" ? `<div class="whitespace-nowrap tabular-nums">TPS ${fmt(e.tps)}${taxModeFor(e) === "qc" ? ` · TVQ ${fmt(e.tvq)}` : ""}</div>` : ""}
       </div>
       ${e.km ? `<div class="text-xs text-teal-700 mt-1">${kmLine(e)}</div>` : ""}
       ${e.payment === "cash" ? `<div class="text-xs text-amber-600 mt-1">Payé comptant${e.fxRate ? ` · taux ${fmtRate(e.fxRate)}` : ""}</div>` : ""}
@@ -1009,7 +1073,7 @@ $("export-btn").addEventListener("click", async () => {
       const e = data[i]; label.textContent = `Préparation… ${i + 1}/${data.length}`;
       const row = ws.addRow({ date: e.date, project: e.project || "", paid: paid[e.event] ? "Oui (" + paid[e.event] + ")" : "Non", event: e.event || "", type: e.type || "", desc: e.desc || "", note: e.note || "", km: e.km || null, payment: e.payment === "cash" ? "Comptant" : "Carte", currency: e.currency || "CAD",
         fxAmount: e.currency && e.currency !== "CAD" ? e.fxAmount : null, fxRate: e.fxRate || null,
-        subtotal: e.subtotal || 0, tps: e.tps || 0, tvq: e.tvq || 0, tip: e.tip || 0, total: e.total || 0 });
+        subtotal: e.subtotal || 0, tps: taxModeFor(e) !== "none" ? (e.tps || 0) : null, tvq: taxModeFor(e) === "qc" ? (e.tvq || 0) : null, tip: e.tip || 0, total: e.total || 0 });
       moneyKeys.forEach(k => row.getCell(k).numFmt = money);
       row.getCell("km").numFmt = "0.0"; row.getCell("fxAmount").numFmt = "#,##0.00"; row.getCell("fxRate").numFmt = "0.0000";
       row.alignment = { vertical: "middle", wrapText: true };

@@ -14,6 +14,12 @@ Sauvegarder le dossier complet, y compris les deux fichiers JSON et les anciens 
 
 Si un enregistrement échoue après le téléversement d’un reçu, recharger les dépenses puis vérifier l’état de la dépense avant de réessayer. Un reçu téléversé peut rester dans OneDrive si l’application n’a pas reçu la confirmation de l’enregistrement.
 
+## Kilométrage et taxes
+
+Choisir la date de la dépense et le type **Kilométrage**, puis sélectionner **Modifier le taux de l’année**. Chaque mode (personnel ou travail) conserve ses propres taux par année. Une année sans taux personnalisé utilise le taux de base du mode. Les dépenses déjà enregistrées conservent leur taux tant qu’elles restent dans la même année.
+
+Le mode **Taxes Incluses (QC)** calcule la TPS et la TVQ. Le mode **Taxes Incluses (CA)** calcule uniquement la TPS. **Sans taxes (hors CA)** laisse les deux champs vides. Les taxes applicables sont calculées à partir du montant payé après déduction du pourboire.
+
 ## Vérifications avant publication
 
 - Sur un compte de test, créer la première dépense avec reçu dans chaque mode et vérifier les deux fichiers JSON.
