@@ -327,14 +327,16 @@ const buildFileName = r => cleanName(CFG().fileParts.map(k => r[k]).filter(Boole
 let expenses = [], events = [], etag = null, editingId = null, viewerUrl = null;
 let cf = {}, sort = { key: "date", dir: -1 };
 
+const EXTRA_TYPES = ["Avion", "Train", "Épicerie", "Inscription", "Adhésion, permis et cotisations", "Frais de bureau"];
+
 // ---------- Deux rapports : personnel et travail (données et reçus séparés) ----------
 const MODES = {
   personal: { title: "Dépenses personnelles", icon: "fa-user", root: "", file: "depenses.json", hash: "perso", xls: "Rapport_Depenses", theme: "#0f172a",
-    types: ["Restaurant", "Hôtel", "Stationnement", "Taxi", "Essence", "Location auto", "Kilométrage", "Autre"],
+    types: ["Restaurant", "Hôtel", "Stationnement", "Taxi", "Essence", "Location auto", "Kilométrage", ...EXTRA_TYPES, "Autre"],
     kmRate: 0.73, tipTypes: null, fileParts: ["date", "type", "desc"], paidFeature: false,
     g: { label: "Événement", un: "un événement", le: "l'événement", Le: "L'événement", sel: "Choisir un événement…", nouveau: "➕ Nouvel événement…", ph: "Nom du nouvel événement", done: "Événement", nom: "le nom du nouvel événement" } },
   work: { title: "Dépenses de travail", icon: "fa-briefcase", root: "Travail", file: "Travail/depenses-travail.json", hash: "travail", xls: "Rapport_Depenses_Travail", theme: "#3b0764",
-    types: ["Déplacement (avion / train)", "Hébergement", "Location voiture", "Métro / autobus", "Parcomètre", "Stationnement", "Taxi", "Repas", "Kilométrage", "Autre"],
+    types: ["Déplacement (avion / train)", "Hébergement", "Location voiture", "Métro / autobus", "Parcomètre", "Stationnement", "Taxi", "Repas", "Kilométrage", ...EXTRA_TYPES, "Autre"],
     kmRate: 0.72, tipTypes: ["Taxi", "Repas"], fileParts: ["date", "desc"], paidFeature: true,
     g: { label: "Numéro de rapport", un: "un numéro de rapport", le: "le numéro de rapport", Le: "Le numéro de rapport", sel: "Choisir un numéro de rapport…", nouveau: "➕ Nouveau numéro de rapport…", ph: "Nouveau numéro de rapport", done: "Numéro de rapport", nom: "le nouveau numéro de rapport" } }
 };
@@ -507,13 +509,13 @@ function calculateTaxes() {
 $("tax-mode").addEventListener("change", calculateTaxes);
 
 // ---------- Kilométrage et dépenses en $ US ----------
-let taxForced = false;
+let taxForced = false, taxBeforeFlight = null;
 function tipAllowed() {
   const t = $("exp-type").value, tt = CFG().tipTypes;
   return t !== KM && $("exp-currency").value === "CAD" && (!tt || tt.includes(t));
 }
 function applyModes() {
-  const km = $("exp-type").value === KM;
+  const type = $("exp-type").value, km = type === KM, flight = type === "Avion";
   if (km) { $("exp-currency").value = "CAD"; $("exp-payment").value = "card"; }
   const cur = $("exp-currency").value, fx = cur !== "CAD", cash = $("exp-payment").value === "cash", cashFx = fx && cash;
   $("km-wrap").classList.toggle("hidden", !km);
@@ -527,8 +529,23 @@ function applyModes() {
   if (!tipOk) $("exp-tip").value = "";
   $("tax-wrap").classList.toggle("hidden", km || fx);
   $("tax-box").classList.toggle("hidden", km || fx);
-  if (km || fx) { $("exp-tip").value = ""; $("tax-mode").value = "excluded"; $("tax-mode").disabled = true; taxForced = true; }
-  else { $("tax-mode").disabled = false; if (taxForced) { $("tax-mode").value = "included"; taxForced = false; } }
+  const taxMode = $("tax-mode");
+  if (!flight && taxBeforeFlight !== null) {
+    taxMode.value = taxBeforeFlight;
+    taxBeforeFlight = null;
+  }
+  if (km || fx) {
+    $("exp-tip").value = "";
+    taxMode.value = "excluded";
+    taxForced = true;
+  } else {
+    if (taxForced) { taxMode.value = "included"; taxForced = false; }
+    if (flight) {
+      taxBeforeFlight ??= taxMode.value;
+      taxMode.value = "excluded";
+    }
+  }
+  taxMode.disabled = km || fx || flight;
   $("fx-label").textContent = `Montant sur le reçu (${CUR_LABEL[cur] || ""})`;
   $("rate-label").textContent = `Taux de change (1 ${CUR_LABEL[cur] || ""} = ? $ CA)`;
   $("exp-amount").readOnly = km || cashFx;
@@ -608,6 +625,7 @@ function compressImage(file) {
 
 // ---------- Formulaire ----------
 function resetForm(keepEvent = "", keepProject = "") {
+  taxBeforeFlight = null;
   editingId = null; $("expense-form").reset(); buildProjectSelect(keepProject); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
   $("receipt-preview").classList.add("hidden"); $("file-name").classList.add("hidden"); $("form-title").textContent = "Ajouter une dépense";
   $("submit-btn").textContent = "Enregistrer la dépense"; $("cancel-btn").classList.add("hidden"); $("photo-hint").textContent = "";
@@ -622,7 +640,7 @@ function startEdit(id) {
   $("exp-usd").value = e.fxAmount ? e.fxAmount.toFixed(2) : ""; $("exp-km").value = e.km || "";
   $("exp-rate").value = e.fxRate ? e.fxRate.toFixed(4) : ""; rateInfo = e.fxRate ? { rate: e.fxRate, date: e.fxRateDate, source: e.fxRateSource } : null;
   $("rate-status").textContent = e.fxRate ? (e.fxRateSource === "manuel" ? "Taux saisi manuellement." : `Banque du Canada, taux du ${fmtDate(e.fxRateDate)}.`) : "";
-  taxForced = false; $("tax-mode").disabled = false;
+  taxForced = false; taxBeforeFlight = null; $("tax-mode").disabled = false;
   $("tax-mode").value = (e.tps || e.tvq) ? "included" : "excluded"; $("exp-amount").value = e.total; $("exp-tip").value = e.tip ? e.tip.toFixed(2) : "";
   $("exp-note").value = e.note || ""; $("exp-photo").value = ""; $("exp-camera").value = ""; $("receipt-preview").classList.add("hidden"); $("file-name").classList.add("hidden");
   $("photo-hint").textContent = e.photoId ? "(laisser vide pour garder le reçu actuel)" : "";
@@ -743,7 +761,7 @@ function getFiltered() {
   const k = sort.key;
   return d.sort((a, b) => sort.dir * (NUMERIC.includes(k) ? (a[k] || 0) - (b[k] || 0) : String(a[k] || "").localeCompare(String(b[k] || ""), "fr")));
 }
-const TYPE_ICONS = { "Déplacement (avion / train)": "fa-plane", "Hébergement": "fa-bed", "Location voiture": "fa-car", "Métro / autobus": "fa-bus", "Parcomètre": "fa-coins", "Repas": "fa-utensils", "Restaurant": "fa-utensils", "Hôtel": "fa-bed", "Stationnement": "fa-square-parking", "Taxi": "fa-taxi", "Essence": "fa-gas-pump", "Location auto": "fa-car", "Kilométrage": "fa-road", "Autre": "fa-receipt" };
+const TYPE_ICONS = { Avion: "fa-plane", Train: "fa-train", Épicerie: "fa-basket-shopping", Inscription: "fa-clipboard-list", "Adhésion, permis et cotisations": "fa-id-card", "Frais de bureau": "fa-briefcase", "Déplacement (avion / train)": "fa-plane", "Hébergement": "fa-bed", "Location voiture": "fa-car", "Métro / autobus": "fa-bus", "Parcomètre": "fa-coins", "Repas": "fa-utensils", "Restaurant": "fa-utensils", "Hôtel": "fa-bed", "Stationnement": "fa-square-parking", "Taxi": "fa-taxi", "Essence": "fa-gas-pump", "Location auto": "fa-car", "Kilométrage": "fa-road", "Autre": "fa-receipt" };
 const TYPE_COLORS = { "Déplacement (avion / train)": "bg-cyan-50 text-cyan-700", "Hébergement": "bg-violet-50 text-violet-600", "Location voiture": "bg-indigo-50 text-indigo-600", "Métro / autobus": "bg-lime-50 text-lime-700", "Parcomètre": "bg-sky-50 text-sky-600", "Repas": "bg-orange-50 text-orange-600", "Restaurant": "bg-orange-50 text-orange-600", "Hôtel": "bg-violet-50 text-violet-600", "Stationnement": "bg-sky-50 text-sky-600", "Taxi": "bg-yellow-50 text-yellow-600", "Essence": "bg-rose-50 text-rose-600", "Location auto": "bg-indigo-50 text-indigo-600", "Kilométrage": "bg-teal-50 text-teal-600" };
 const typeIcon = t => `<i class="fa-solid ${TYPE_ICONS[t] || "fa-receipt"}"></i>`;
 const typeColor = t => TYPE_COLORS[t] || "bg-slate-100 text-slate-500";
