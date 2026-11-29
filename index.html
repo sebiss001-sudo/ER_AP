@@ -417,7 +417,13 @@ async function token() {
 }
 async function graph(path, opt = {}) {
   const r = await fetch(G + path, { ...opt, headers: { Authorization: "Bearer " + await token(), ...(opt.headers || {}) } });
-  if (!r.ok) { const e = new Error("OneDrive a répondu " + r.status); e.status = r.status; throw e; }
+  if (!r.ok) {
+    const code = (await r.json().catch(() => null))?.error?.code;
+    const detail = typeof code === "string" && /^[a-zA-Z0-9_.-]+$/.test(code) ? " (" + code + ")" : "";
+    const e = new Error("OneDrive a répondu " + r.status + detail);
+    e.status = r.status;
+    throw e;
+  }
   return r;
 }
 
@@ -456,9 +462,9 @@ async function uploadReceipt(body, name) {
   const j = await r.json();
   return { photoId: j.id, photoUrl: j.webUrl, photoName: name };
 }
-async function findRootFolder(name) {
+async function findRootFolder(rootId, name) {
   try {
-    const item = await (await graph("/special/approot:/" + encodeURIComponent(name))).json();
+    const item = await (await graph("/items/" + encodeURIComponent(rootId) + ":/" + encodeURIComponent(name))).json();
     if (!item.folder) throw new Error("Un fichier porte déjà le nom « " + name + " ».");
     return item.id;
   } catch (e) {
@@ -467,15 +473,17 @@ async function findRootFolder(name) {
   }
 }
 async function ensureRootFolder(name) {
-  const id = await findRootFolder(name);
+  const root = await (await graph("/special/approot")).json();
+  if (!root.id) throw new Error("Le dossier de l’application est introuvable dans OneDrive.");
+  const id = await findRootFolder(root.id, name);
   if (id) return id;
   try {
-    const r = await graph("/special/approot/children", { method: "POST", headers: { "Content-Type": "application/json" },
+    const r = await graph("/items/" + encodeURIComponent(root.id) + "/children", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" }) });
     return (await r.json()).id;
   } catch (e) {
     if (e.status === 409) {
-      const created = await findRootFolder(name);
+      const created = await findRootFolder(root.id, name);
       if (created) return created;
     }
     throw e;
@@ -942,7 +950,8 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
     if (file) {
       const body = await prepareReceipt(file);
       rec.isPdf = true;
-      Object.assign(rec, await uploadReceipt(body, buildFileName(rec)));
+      try { Object.assign(rec, await uploadReceipt(body, buildFileName(rec))); }
+      catch (e) { e.message = "Téléversement du reçu : " + e.message; throw e; }
     }
     if (!events.includes(evName)) events.push(evName);
     if (project && !projects.includes(project)) projects.push(project);
