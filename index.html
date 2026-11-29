@@ -12,6 +12,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js" integrity="sha384-OJTwghM0Gh3Zc+gmd6l0lz1pFw9KuHHq0mSEZgmQEKgMnuSWWDb3bU9KzuD7w2hU" crossorigin="anonymous"></script>
 <script src="./vendor/jspdf-4.2.1.umd.min.js"></script>
+<script src="./vendor/jszip-3.10.1.min.js" defer></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
 <style>
 :root{--safe-b:env(safe-area-inset-bottom,0px)}
@@ -129,6 +130,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
     </div>
     <div class="flex items-center gap-3 shrink-0">
       <span id="user-name" class="text-xs text-slate-400 hidden lg:inline"></span>
+      <button type="button" id="backup-btn" class="btn text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 h-9 px-2 sm:px-3 disabled:opacity-50"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>Backup</span></button>
       <button id="switch-btn" title="Changer de rapport" class="btn text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 h-9 px-3"><i class="fa-solid fa-right-left"></i><span class="hidden md:inline">Changer de rapport</span></button>
       <button id="logout-btn" title="Déconnexion" class="btn text-xs text-slate-500 hover:text-red-600 bg-slate-100 hover:bg-red-50 h-9 px-3"><i class="fa-solid fa-right-from-bracket"></i><span class="hidden md:inline">Déconnexion</span></button>
     </div>
@@ -516,7 +518,7 @@ async function deleteReceipt(id) {
   }
 }
 async function fetchReceipt(id) {
-  const m = await (await graph("/items/" + id)).json();
+  const m = await (await graph("/items/" + encodeURIComponent(id))).json();
   const r = await fetch(m["@microsoft.graph.downloadUrl"]);
   if (!r.ok) throw new Error("Téléchargement impossible");
   return { buf: await r.arrayBuffer(), type: m.file?.mimeType || "" };
@@ -1289,60 +1291,70 @@ $("viewer-close").addEventListener("click", closeViewer);
 $("viewer").addEventListener("click", e => { if (e.target === $("viewer")) closeViewer(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeViewer(); });
 
-// ---------- Export Excel avec photos ----------
+// ---------- Export Excel ----------
+async function writeExpenseSheet(wb, sheetName, reportMode, data, paidReports,
+  { embedImages = true, progress = () => {} } = {}) {
+  const ws = wb.addWorksheet(sheetName), money = '#,##0.00 "$"';
+  const receiptCount = data.reduce((max, e) => Math.max(max, receiptsFor(e).length), 1);
+  ws.columns = [
+    { header: "Date", key: "date", width: 12 }, ...(reportMode === "work" ? [{ header: "No de projet", key: "project", width: 13 }] : []), { header: MODES[reportMode].g.label, key: "event", width: 26 }, ...(MODES[reportMode].paidFeature ? [{ header: "Payé", key: "paid", width: 11 }] : []), { header: "Type de dépense", key: "type", width: 18 },
+    { header: "Description", key: "desc", width: 24 }, { header: "Explication", key: "note", width: 36 },
+    { header: "Km", key: "km", width: 9 }, { header: "Paiement", key: "payment", width: 13 }, { header: "Devise", key: "currency", width: 8 },
+    { header: "Montant en devise", key: "fxAmount", width: 16 }, { header: "Taux de change", key: "fxRate", width: 14 },
+    { header: "Sous-total ($)", key: "subtotal", width: 14 }, { header: "TPS ($)", key: "tps", width: 12 }, { header: "TVQ ($)", key: "tvq", width: 12 }, { header: "Autres taxes ($)", key: "otherTax", width: 18 },
+    { header: "Pourboire ($)", key: "tip", width: 13 }, { header: "Total comptabilisé ($)", key: "total", width: 23 },
+    { header: "Facture à 100 % ($)", key: "invoiceTotal", width: 20 }, { header: "Pourcentage appliqué", key: "appliedPercent", width: 23 },
+    ...Array.from({ length: receiptCount }, (_, i) => ({ header: receiptCount === 1 ? "Reçu" : "Reçu " + (i + 1), key: "receipt" + i, width: 28 }))
+  ];
+  const head = ws.getRow(1); head.font = { bold: true }; head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+  ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: "A1", to: ws.getColumn("receipt" + (receiptCount - 1)).letter + "1" };
+  const moneyKeys = ["subtotal", "tps", "tvq", "otherTax", "tip", "total", "invoiceTotal"];
+  let failed = 0;
+  for (let i = 0; i < data.length; i++) {
+    const e = data[i]; progress(i + 1, data.length);
+    const row = ws.addRow({ date: e.date, project: e.project || "", paid: paidReports[e.event] ? "Oui (" + paidReports[e.event] + ")" : "Non", event: e.event || "", type: e.type || "", desc: e.desc || "", note: e.note || "", km: e.km || null, payment: Object.hasOwn(PAYMENT_LABEL, e.payment) ? PAYMENT_LABEL[e.payment] : PAYMENT_LABEL.card, currency: e.currency || "CAD",
+      fxAmount: e.currency && e.currency !== "CAD" ? e.fxAmount : null, fxRate: e.fxRate || null,
+      subtotal: e.subtotal || 0, tps: taxModeFor(e) !== "none" ? (e.tps || 0) : null, tvq: taxModeFor(e) === "qc" ? (e.tvq || 0) : null, otherTax: e.otherTax ?? null, tip: e.tip || 0, total: e.total || 0,
+      invoiceTotal: fullInvoice(e).total || 0, appliedPercent: appliedPercent(e) / 100 });
+    moneyKeys.forEach(k => row.getCell(k).numFmt = money);
+    row.getCell("appliedPercent").numFmt = "0.00%";
+    row.getCell("km").numFmt = "0.0"; row.getCell("fxAmount").numFmt = "#,##0.00"; row.getCell("fxRate").numFmt = "0.0000";
+    row.alignment = { vertical: "middle", wrapText: true };
+    for (const [index, receipt] of receiptsFor(e).entries()) {
+      const key = "receipt" + index, cell = row.getCell(key);
+      if (receipt.isPdf || !embedImages) {
+        const link = safeUrl(receipt.photoUrl);
+        cell.value = link ? { text: receiptLabel(receipt), hyperlink: link } : receiptLabel(receipt);
+        if (!link) failed++;
+        continue;
+      }
+      try {
+        const { buf, type } = await fetchReceipt(receipt.photoId);
+        const bmp = await createImageBitmap(new Blob([buf])), s = Math.min(190 / bmp.width, 250 / bmp.height, 1);
+        const w = bmp.width * s, h = bmp.height * s; bmp.close?.();
+        const imgId = wb.addImage({ buffer: buf, extension: /png/.test(type) ? "png" : "jpeg" });
+        ws.addImage(imgId, { tl: { col: ws.getColumn(key).number - 1 + 0.05, row: row.number - 1 + 0.03 }, ext: { width: w, height: h } });
+        row.height = Math.max(row.height || 0, h * 0.75 + 6);
+      } catch (err) { failed++; cell.value = "Reçu indisponible"; }
+    }
+  }
+  const n = data.length + 1, tot = k => r2(data.reduce((s, e) => s + ((k === "invoiceTotal" ? fullInvoice(e).total : e[k]) || 0), 0));
+  const col = Object.fromEntries(moneyKeys.map(k => [k, ws.getColumn(k).letter]));
+  const totalRow = ws.addRow({ date: "TOTAL" }); totalRow.font = { bold: true };
+  moneyKeys.forEach(k => { const c = totalRow.getCell(k); c.value = data.length ? { formula: `SUM(${col[k]}2:${col[k]}${n})`, result: tot(k) } : 0; c.numFmt = money; });
+  return failed;
+}
 $("export-btn").addEventListener("click", async () => {
   const data = getFiltered().slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   if (!data.length) return alert("Aucune donnée à exporter.");
-  const btn = $("export-btn"), label = btn.querySelector("span"), orig = label.textContent; btn.disabled = true;
+  const btn = $("export-btn"), label = btn.querySelector("span"), orig = label.textContent;
+  const reportMode = mode;
+  btn.disabled = true;
   try {
-    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Dépenses"), money = '#,##0.00 "$"';
-    const receiptCount = data.reduce((max, e) => Math.max(max, receiptsFor(e).length), 1);
-    ws.columns = [
-      { header: "Date", key: "date", width: 12 }, ...(mode === "work" ? [{ header: "No de projet", key: "project", width: 13 }] : []), { header: CFG().g.label, key: "event", width: 26 }, ...(CFG().paidFeature ? [{ header: "Payé", key: "paid", width: 11 }] : []), { header: "Type de dépense", key: "type", width: 18 },
-      { header: "Description", key: "desc", width: 24 }, { header: "Explication", key: "note", width: 36 },
-      { header: "Km", key: "km", width: 9 }, { header: "Paiement", key: "payment", width: 13 }, { header: "Devise", key: "currency", width: 8 },
-      { header: "Montant en devise", key: "fxAmount", width: 16 }, { header: "Taux de change", key: "fxRate", width: 14 },
-      { header: "Sous-total ($)", key: "subtotal", width: 14 }, { header: "TPS ($)", key: "tps", width: 12 }, { header: "TVQ ($)", key: "tvq", width: 12 }, { header: "Autres taxes ($)", key: "otherTax", width: 18 },
-      { header: "Pourboire ($)", key: "tip", width: 13 }, { header: "Total comptabilisé ($)", key: "total", width: 23 },
-      { header: "Facture à 100 % ($)", key: "invoiceTotal", width: 20 }, { header: "Pourcentage appliqué", key: "appliedPercent", width: 23 },
-      ...Array.from({ length: receiptCount }, (_, i) => ({ header: receiptCount === 1 ? "Reçu" : "Reçu " + (i + 1), key: "receipt" + i, width: 28 }))
-    ];
-    const head = ws.getRow(1); head.font = { bold: true }; head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-    ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: "A1", to: ws.getColumn("receipt" + (receiptCount - 1)).letter + "1" };
-    const moneyKeys = ["subtotal", "tps", "tvq", "otherTax", "tip", "total", "invoiceTotal"];
-    let failed = 0;
-    for (let i = 0; i < data.length; i++) {
-      const e = data[i]; label.textContent = `Préparation… ${i + 1}/${data.length}`;
-      const row = ws.addRow({ date: e.date, project: e.project || "", paid: paid[e.event] ? "Oui (" + paid[e.event] + ")" : "Non", event: e.event || "", type: e.type || "", desc: e.desc || "", note: e.note || "", km: e.km || null, payment: Object.hasOwn(PAYMENT_LABEL, e.payment) ? PAYMENT_LABEL[e.payment] : PAYMENT_LABEL.card, currency: e.currency || "CAD",
-        fxAmount: e.currency && e.currency !== "CAD" ? e.fxAmount : null, fxRate: e.fxRate || null,
-        subtotal: e.subtotal || 0, tps: taxModeFor(e) !== "none" ? (e.tps || 0) : null, tvq: taxModeFor(e) === "qc" ? (e.tvq || 0) : null, otherTax: e.otherTax ?? null, tip: e.tip || 0, total: e.total || 0,
-        invoiceTotal: fullInvoice(e).total || 0, appliedPercent: appliedPercent(e) / 100 });
-      moneyKeys.forEach(k => row.getCell(k).numFmt = money);
-      row.getCell("appliedPercent").numFmt = "0.00%";
-      row.getCell("km").numFmt = "0.0"; row.getCell("fxAmount").numFmt = "#,##0.00"; row.getCell("fxRate").numFmt = "0.0000";
-      row.alignment = { vertical: "middle", wrapText: true };
-      for (const [index, receipt] of receiptsFor(e).entries()) {
-        const key = "receipt" + index, cell = row.getCell(key);
-        if (receipt.isPdf) {
-          const link = safeUrl(receipt.photoUrl);
-          cell.value = link ? { text: receiptLabel(receipt), hyperlink: link } : "PDF (lien non valide)";
-          if (!link) failed++;
-          continue;
-        }
-        try {
-          const { buf, type } = await fetchReceipt(receipt.photoId);
-          const bmp = await createImageBitmap(new Blob([buf])), s = Math.min(190 / bmp.width, 250 / bmp.height, 1);
-          const w = bmp.width * s, h = bmp.height * s; bmp.close?.();
-          const imgId = wb.addImage({ buffer: buf, extension: /png/.test(type) ? "png" : "jpeg" });
-          ws.addImage(imgId, { tl: { col: ws.getColumn(key).number - 1 + 0.05, row: row.number - 1 + 0.03 }, ext: { width: w, height: h } });
-          row.height = Math.max(row.height || 0, h * 0.75 + 6);
-        } catch (err) { failed++; cell.value = "Reçu indisponible"; }
-      }
-    }
-    const n = data.length + 1, tot = k => r2(data.reduce((s, e) => s + ((k === "invoiceTotal" ? fullInvoice(e).total : e[k]) || 0), 0));
-    const col = Object.fromEntries(moneyKeys.map(k => [k, ws.getColumn(k).letter]));
-    const totalRow = ws.addRow({ date: "TOTAL" }); totalRow.font = { bold: true };
-    moneyKeys.forEach(k => { const c = totalRow.getCell(k); c.value = { formula: `SUM(${col[k]}2:${col[k]}${n})`, result: tot(k) }; c.numFmt = money; });
+    const wb = new ExcelJS.Workbook();
+    const failed = await writeExpenseSheet(wb, "Dépenses", reportMode, data, paid, {
+      progress: (done, count) => { label.textContent = `Préparation… ${done}/${count}`; }
+    });
     const buf = await wb.xlsx.writeBuffer();
     const per = $("filter-period").value, m = per === "month" ? $("filter-month").value : per === "ytd" ? todayStr().slice(0, 4) : "", p = cf.event;
     const a = document.createElement("a");
@@ -1353,6 +1365,149 @@ $("export-btn").addEventListener("click", async () => {
   } catch (err) { alert("Erreur pendant l'export : " + err.message); }
   finally { btn.disabled = false; label.textContent = orig; }
 });
+
+// ---------- Sauvegarde complète OneDrive ----------
+function backupPrefix(account, date) {
+  const name = (account.name || account.idTokenClaims?.name || account.username || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").split("@")[0];
+  const first = name.match(/[a-z]+/i)?.[0] || "Compte";
+  const label = /(?:^|[^a-z])amelie/i.test(name) ? "Amelie" : first[0].toUpperCase() + first.slice(1).toLowerCase();
+  return `Backup_${label}_${date}`;
+}
+async function backupMetadata(reportMode) {
+  try {
+    return await (await graph("/special/approot:/" + encPath(MODES[reportMode].file))).json();
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
+}
+async function readBackupReport(reportMode) {
+  const meta = await backupMetadata(reportMode);
+  if (!meta) return { reportMode, meta, raw: null, data: { expenses: [], paid: {} } };
+  if (!meta.eTag || !meta["@microsoft.graph.downloadUrl"]) throw new Error("Métadonnées de sauvegarde incomplètes.");
+  const response = await fetch(meta["@microsoft.graph.downloadUrl"]);
+  if (!response.ok) throw new Error("Téléchargement du rapport impossible.");
+  const raw = await response.arrayBuffer();
+  const data = JSON.parse(new TextDecoder().decode(raw));
+  if (!Array.isArray(data.expenses)) throw new Error("Le fichier de dépenses est invalide.");
+  return { reportMode, meta, raw, data };
+}
+async function putBackupFile(folderId, name, body) {
+  const path = `/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(name)}:`;
+  if (body.size <= 20 * 1024 * 1024) {
+    await graph(path + "/content", { method: "PUT", headers: { "Content-Type": body.type }, body });
+    return;
+  }
+  const session = await (await graph(path + "/createUploadSession", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "fail", name } })
+  })).json();
+  if (new URL(session.uploadUrl).protocol !== "https:") throw new Error("Adresse OneDrive de téléversement invalide.");
+  const chunkSize = 10 * 1024 * 1024; // multiple de 320 Kio
+  for (let offset = 0; offset < body.size; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, body.size);
+    const response = await fetch(session.uploadUrl, {
+      method: "PUT", headers: { "Content-Range": `bytes ${offset}-${end - 1}/${body.size}` },
+      body: body.slice(offset, end)
+    });
+    if (!response.ok || (end === body.size && ![200, 201].includes(response.status))) {
+      throw new Error("OneDrive a interrompu le téléversement de " + name + " (" + response.status + ").");
+    }
+  }
+}
+async function buildAccountBackup(prefix, date, progress) {
+  const reports = await Promise.all(["personal", "work"].map(readBackupReport));
+  if (reports.every(report => !report.meta)) throw new Error("Aucun rapport OneDrive trouvé.");
+  const zip = new JSZip();
+  const wb = new ExcelJS.Workbook();
+  const manifest = { format: "ER_AP", version: 1, dateToronto: date, dataFiles: {}, receipts: [], sha256: {} };
+  const archived = new Map();
+  const add = async (path, bytes) => {
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    manifest.sha256[path] = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+    zip.file(path, bytes);
+  };
+  for (const report of reports) {
+    const { reportMode, raw, data } = report;
+    const sheet = reportMode === "personal" ? "Personnel" : "Travail";
+    if (raw) {
+      const path = "donnees/" + MODES[reportMode].file;
+      manifest.dataFiles[sheet] = path;
+      await add(path, raw);
+    }
+    const sorted = data.expenses.slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    await writeExpenseSheet(wb, sheet, reportMode, sorted, data.paid || {}, { embedImages: false });
+    for (const e of data.expenses) {
+      for (const [receiptIndex, receipt] of receiptsFor(e).entries()) {
+        const id = receipt.photoId;
+        if (!id) throw new Error("Un reçu n’a pas d’identifiant OneDrive.");
+        if (!archived.has(id)) {
+          progress("Reçu " + (archived.size + 1) + "…");
+          const { buf } = await fetchReceipt(id);
+          const name = cleanName(receipt.storageName || receipt.photoName || "recu").slice(0, 110);
+          const path = `reçus/${archived.size + 1}_${name}`;
+          await add(path, buf);
+          archived.set(id, path);
+        }
+        manifest.receipts.push({ mode: sheet, expenseId: e.id, receiptIndex,
+          originalOneDriveItemId: id, archivePath: archived.get(id) });
+      }
+    }
+  }
+  // Une modification depuis un autre appareil impose de recommencer la copie.
+  const latest = await Promise.all(reports.map(({reportMode}) => backupMetadata(reportMode)));
+  if (reports.some((report, index) => report.meta?.eTag !== latest[index]?.eTag)) {
+    throw new Error("Les dépenses ont changé pendant la copie. Relance le backup.");
+  }
+  zip.file("manifeste.json", JSON.stringify(manifest, null, 2));
+  zip.file("RESTAURATION.txt", "Vérifiez les fichiers avec les empreintes SHA-256 du manifeste. "
+    + "Les JSON d’origine sont dans donnees. Restaurez d’abord dans un dossier de test. "
+    + "Pour restaurer dans un nouveau dossier OneDrive, téléversez chaque reçu et remplacez son identifiant et son lien "
+    + "dans le JSON selon le manifeste, y compris la référence du premier reçu. Vérifiez le nombre de dépenses et l’ouverture des reçus.");
+  progress("Assemblage…");
+  const [book, archive] = await Promise.all([wb.xlsx.writeBuffer(), zip.generateAsync({ type: "blob", compression: "STORE" })]);
+  return [
+    [prefix + ".xlsx", new Blob([book], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })],
+    [prefix + ".zip", archive]
+  ];
+}
+$("backup-btn").addEventListener("click", withMutation(async () => {
+  if (!confirm("Créer une sauvegarde complète dans OneDrive ? Les rapports Personnel et Travail, les rapports payés et leurs reçus seront copiés.")) return;
+  const button = $("backup-btn"), label = button.querySelector("span");
+  button.disabled = true;
+  const progress = message => { label.textContent = message; };
+  progress("Backup…");
+  let folderName = "";
+  const uploaded = [];
+  try {
+    if (!window.JSZip || !window.ExcelJS) throw new Error("Le module de sauvegarde est indisponible. Recharge la page.");
+    const account = app.getActiveAccount();
+    if (!account) throw new Error("Reconnecte-toi à OneDrive.");
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map(({type, value}) => [type, value]));
+    const date = [parts.year, parts.month, parts.day].join("-");
+    const prefix = backupPrefix(account, date);
+    const files = await buildAccountBackup(prefix, date, progress);
+    progress("Copie OneDrive…");
+    const parent = await ensureRootFolder("Sauvegardes");
+    const folder = await (await graph("/items/" + encodeURIComponent(parent) + "/children", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: prefix, folder: {}, "@microsoft.graph.conflictBehavior": "rename" })
+    })).json();
+    folderName = folder.name || prefix;
+    for (const [name, blob] of files) {
+      await putBackupFile(folder.id, name, blob);
+      uploaded.push(name);
+    }
+    alert("Sauvegarde terminée. Les fichiers Excel et ZIP sont dans OneDrive → Sauvegardes → " + folderName + ".");
+  } catch (e) {
+    const partial = folderName && uploaded.length ? "\nFichier déjà copié dans « " + folderName + " » : " + uploaded.join(", ") + "." : "";
+    alert("Sauvegarde incomplète : " + e.message + partial);
+  } finally {
+    button.disabled = false;
+    progress("Backup");
+  }
+}));
 
 // ---------- Onglets (cellulaire) et messages ----------
 function setTab(t) {
