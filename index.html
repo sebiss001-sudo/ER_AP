@@ -86,6 +86,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
         <button id="viewer-close" aria-label="Fermer" class="btn w-9 h-9 text-slate-500 bg-slate-100 hover:bg-slate-200"><i class="fa-solid fa-xmark"></i></button>
       </div>
     </div>
+    <label id="viewer-list-wrap" class="hidden px-4 py-2 text-sm">Reçu <select id="viewer-list" class="inp mt-1"></select></label>
     <div id="viewer-body" class="overflow-auto p-3 flex-1 flex justify-center bg-slate-50 text-sm text-slate-500"></div>
   </div>
 </div>
@@ -220,11 +221,11 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
           <span class="lbl">Photo ou PDF du reçu <span class="font-normal text-slate-400">(converti en PDF au besoin, 4 Mo max)</span> <span id="photo-hint" class="font-normal text-slate-400"></span></span>
           <div class="grid grid-cols-2 md:flex gap-2">
             <button type="button" id="cam-btn" class="btn bg-blue-600 hover:bg-blue-700 text-white h-12 md:h-11 px-4 text-sm"><i class="fa-solid fa-camera"></i>Prendre une photo</button>
-            <label for="exp-photo" class="btn bg-blue-50 hover:bg-blue-100 text-blue-700 h-12 md:h-11 px-4 text-sm cursor-pointer"><i class="fa-solid fa-paperclip"></i>Choisir un fichier</label>
+            <label for="exp-photo" class="btn bg-blue-50 hover:bg-blue-100 text-blue-700 h-12 md:h-11 px-4 text-sm cursor-pointer"><i class="fa-solid fa-paperclip"></i>Choisir des fichiers</label>
           </div>
           <input type="file" id="exp-camera" accept="image/*" capture="environment" class="hidden">
-          <input type="file" id="exp-photo" accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
-          <div id="file-name" class="hidden text-xs text-slate-500"></div>
+          <input type="file" id="exp-photo" multiple accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
+          <ul id="file-name" class="hidden space-y-1 text-sm text-slate-600" aria-label="Reçus de la dépense"></ul>
           <img id="receipt-preview" alt="Aperçu du reçu" class="hidden max-h-48 rounded-xl border border-slate-200 p-1 bg-white">
         </div>
         <div><label class="lbl" for="exp-note">Explication <span class="font-normal text-slate-400">(facultatif)</span></label><textarea id="exp-note" rows="2" placeholder="ex: 80 % de la facture applicable, une nuit était à mes frais." class="inp"></textarea></div>
@@ -459,17 +460,17 @@ async function saveData() {
   const h = { "Content-Type": "application/json" };
   if (etag) h["If-Match"] = etag; // refuse d'écraser une version plus récente
   if (CFG().root) await ensureRootFolder(CFG().root);
-  const r = await graph("/special/approot:/" + encPath(CFG().file) + ":/content", { method: "PUT", headers: h, body: JSON.stringify({ version: 6, events, expenses, paid, projects, kmRates }) });
+  const r = await graph("/special/approot:/" + encPath(CFG().file) + ":/content", { method: "PUT", headers: h, body: JSON.stringify({ version: 7, events, expenses, paid, projects, kmRates }) });
   etag = (await r.json()).eTag;
 }
 // Les reçus sont identifiés par leur ID OneDrive. Les anciens liens restent valides.
-async function uploadReceipt(body, name) {
+async function uploadReceipt(body, name, uploadId, originalName) {
   const folderId = await ensureRootFolder(CFG().receipts);
-  const filename = crypto.randomUUID() + "_" + name;
+  const filename = uploadId + "_" + name;
   const r = await graph(`/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(filename)}:/content`,
     { method: "PUT", headers: { "Content-Type": body.type || "application/octet-stream" }, body });
   const j = await r.json();
-  return { photoId: j.id, photoUrl: j.webUrl, photoName: name };
+  return { photoId: j.id, photoUrl: j.webUrl, photoName: name, storageName: j.name || filename, originalName, isPdf: true };
 }
 async function findRootFolder(rootId, name) {
   try {
@@ -498,8 +499,17 @@ async function ensureRootFolder(name) {
     throw e;
   }
 }
+function receiptsFor(expense) {
+  if (Array.isArray(expense?.receipts)) return expense.receipts;
+  if (!expense?.photoId) return [];
+  const { photoId, photoUrl, photoName, isPdf } = expense;
+  return [{ photoId, photoUrl, photoName, isPdf }];
+}
+function receiptLabel(receipt) {
+  return receipt.originalName || receipt.photoName || "Reçu";
+}
 async function deleteReceipt(id) {
-  if (!id || expenses.some(e => e.photoId === id)) return;
+  if (!id || expenses.some(e => receiptsFor(e).some(receipt => receipt.photoId === id))) return;
   try { await graph("/items/" + encodeURIComponent(id), { method: "DELETE" }); }
   catch (e) {
     if (e.status !== 404) toast("Un ancien reçu a été conservé dans OneDrive.");
@@ -767,17 +777,65 @@ const MAX_RECEIPT_BYTES = 4 * 1024 * 1024;
 const isPdfFile = file => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 const isImageFile = file => file.type.startsWith("image/") ||
   (!file.type && /\.(?:avif|bmp|gif|hei[cf]|jpe?g|png|webp)$/i.test(file.name));
-const getFile = () => $("exp-camera").files[0] || $("exp-photo").files[0];
-$("cam-btn").addEventListener("click", () => $("exp-camera").click());
-["exp-camera", "exp-photo"].forEach(id => $(id).addEventListener("change", e => {
-  if (e.target.files[0]) $(id === "exp-camera" ? "exp-photo" : "exp-camera").value = ""; // garde un seul fichier
-  const f = getFile(), p = $("receipt-preview"), fn = $("file-name");
-  fn.classList.toggle("hidden", !f); fn.innerHTML = f ? `<i class="fa-solid ${isPdfFile(f) ? "fa-file-pdf text-red-500" : "fa-image text-blue-500"} mr-1.5"></i>${esc(f.name)}` : "";
+let pendingReceipts = [], removedReceiptIds = new Set(), draftExpenseId = null;
+function renderReceiptList() {
+  const list = $("file-name");
+  const expense = expenses.find(e => e.id === editingId);
+  const saved = receiptsFor(expense).filter(receipt => !removedReceiptIds.has(receipt.photoId));
+  const makeRow = (name, remove) => {
+    const row = document.createElement("li");
+    row.className = "flex items-center justify-between gap-2 py-1";
+    const title = document.createElement("span");
+    title.className = "min-w-0 break-all";
+    title.textContent = name;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn px-2 py-1 bg-slate-100 hover:bg-slate-200";
+    button.textContent = "Retirer";
+    button.setAttribute("aria-label", "Retirer " + name);
+    button.addEventListener("click", () => {
+      if (mutationPending) return;
+      remove();
+      renderReceiptList();
+    });
+    row.append(title, button);
+    return row;
+  };
+  list.replaceChildren(
+    ...saved.map(receipt => makeRow(receiptLabel(receipt), () => removedReceiptIds.add(receipt.photoId))),
+    ...pendingReceipts.map(entry => makeRow(entry.file.name, () => {
+      pendingReceipts = pendingReceipts.filter(item => item !== entry);
+    }))
+  );
+  list.classList.toggle("hidden", !list.childElementCount);
   clearReceiptPreview();
-  if (!f || !isImageFile(f) || isPdfFile(f)) return;
-  previewUrl = URL.createObjectURL(f);
-  p.src = previewUrl; p.classList.remove("hidden");
-}));
+  const image = pendingReceipts.find(({file}) => isImageFile(file) && !isPdfFile(file));
+  if (image) {
+    previewUrl = URL.createObjectURL(image.file);
+    $("receipt-preview").src = previewUrl;
+    $("receipt-preview").classList.remove("hidden");
+  }
+}
+function resetReceiptSelection() {
+  pendingReceipts = [];
+  removedReceiptIds.clear();
+  draftExpenseId = null;
+  $("exp-photo").value = "";
+  $("exp-camera").value = "";
+  renderReceiptList();
+}
+$("cam-btn").addEventListener("click", () => { if (!mutationPending) $("exp-camera").click(); });
+for (const id of ["exp-camera", "exp-photo"]) {
+  $(id).addEventListener("change", event => {
+    if (!mutationPending) {
+      for (const file of event.target.files) {
+        pendingReceipts.push({ file, uploadId: crypto.randomUUID() });
+      }
+      renderReceiptList();
+    }
+    event.target.value = "";
+  });
+}
 let previewUrl = null;
 function clearReceiptPreview() {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -838,7 +896,7 @@ function resetForm(keepEvent = "", keepProject = "") {
   previousTaxMode = null;
   manualTps = null;
   editingId = null; $("expense-form").reset(); buildProjectSelect(keepProject); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
-  clearReceiptPreview(); $("file-name").classList.add("hidden"); $("form-title").textContent = "Ajouter une dépense";
+  resetReceiptSelection(); $("form-title").textContent = "Ajouter une dépense";
   $("submit-btn").textContent = "Enregistrer la dépense"; $("photo-hint").textContent = "";
   applyModes();
 }
@@ -865,8 +923,8 @@ function startEdit(id) {
   $("exp-amount").value = e.taxEntry?.amount ?? r2(invoice.total - (invoice.otherTax || 0));
   $("exp-tip").value = invoice.tip ? invoice.tip.toFixed(2) : "";
   $("exp-percent").value = appliedPercent(e);
-  $("exp-note").value = e.note || ""; $("exp-photo").value = ""; $("exp-camera").value = ""; clearReceiptPreview(); $("file-name").classList.add("hidden");
-  $("photo-hint").textContent = e.photoId ? "(laisser vide pour garder le reçu actuel)" : "";
+  $("exp-note").value = e.note || ""; resetReceiptSelection();
+  $("photo-hint").textContent = "";
   $("form-title").textContent = "Modifier la dépense"; $("submit-btn").textContent = "Enregistrer les modifications";
   applyModes(); setTab("form"); $("expense-form").closest("section").scrollIntoView({ behavior: "smooth" });
 }
@@ -905,7 +963,8 @@ $("km-rate-btn").addEventListener("click", withMutation(async () => {
   toast(`Taux de ${year} enregistré`);
 }));
 $("expense-form").addEventListener("submit", withMutation(async () => {
-  const file = getFile(), existing = editingId ? expenses.find(x => x.id === editingId) : null;
+  const existing = editingId ? expenses.find(x => x.id === editingId) : null;
+  const keptReceipts = receiptsFor(existing).filter(receipt => !removedReceiptIds.has(receipt.photoId));
   let evName = $("exp-event").value;
   if (evName === "__new__") {
     const typed = $("exp-event-new").value.trim();
@@ -935,7 +994,7 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   if (!(amount > 0)) return alert(isFx && !isCashFx ? "Entre le montant payé en $ CA." : "Entre le montant de la dépense.");
   const percent = formPercent();
   if (percent === null) return alert("Entre un pourcentage de 0 à 100, avec au plus deux décimales.");
-  if (!file && !existing && !isKm) return alert("Ajoute une photo ou un PDF du reçu.");
+  if (!pendingReceipts.length && !existing && !isKm) return alert("Ajoute au moins une photo ou un PDF du reçu.");
   if (invoice.subtotal < 0) return alert("La TPS et le pourboire ne peuvent pas dépasser le montant saisi.");
   // Détection de doublon : même date et même montant
   const dups = expenses.filter(x => x.id !== editingId && x.date === dateV && Math.abs((fullInvoice(x).total || 0) - invoice.total) < 0.005);
@@ -947,26 +1006,43 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   btn.disabled = true; cancel.disabled = true; btn.textContent = "Enregistrement en cours…";
   const taxEntry = { basis, amount, tpsOverride, otherTaxValue, otherTaxUnit };
   const rec = {
-    id: existing?.id || crypto.randomUUID(), date: $("exp-date").value, event: evName, ...(mode === "work" ? { project } : {}), type: $("exp-type").value, desc: $("exp-desc").value.trim(),
+    id: existing?.id || (draftExpenseId ??= crypto.randomUUID()), date: $("exp-date").value, event: evName, ...(mode === "work" ? { project } : {}), type: $("exp-type").value, desc: $("exp-desc").value.trim(),
     taxMode, taxEntry, invoice, appliedPercent: percent, ...appliedAmounts(invoice, percent),
     note: $("exp-note").value.trim(),
     currency: cur, payment: pay, fxAmount: isFx ? (decimalValue("exp-usd") ?? 0) : 0, usd: cur === "USD" ? (decimalValue("exp-usd") ?? 0) : 0,
     fxRate: isCashFx ? (decimalValue("exp-rate") ?? 0) : 0, fxRateDate: isCashFx ? (rateInfo?.date || dateV) : "", fxRateSource: isCashFx ? (rateInfo?.source || "manuel") : "", km: isKm ? (decimalValue("exp-km") ?? 0) : 0, kmRate: isKm ? formKmRate() : 0,
-    photoId: existing?.photoId, photoUrl: existing?.photoUrl, photoName: existing?.photoName, isPdf: existing?.isPdf
+    receipts: [...keptReceipts]
   };
   const backup = expenses.slice(), backupEvents = events.slice(), backupProjects = projects.slice();
   try {
-    if (file) {
-      const body = await prepareReceipt(file);
-      rec.isPdf = true;
-      try { Object.assign(rec, await uploadReceipt(body, buildFileName(rec))); }
-      catch (e) { e.message = "Téléversement du reçu : " + e.message; throw e; }
+    const fresh = [];
+    for (const entry of pendingReceipts) {
+      try {
+        const body = entry.uploaded ? null : await prepareReceipt(entry.file);
+        fresh.push({ entry, body });
+      } catch (e) {
+        throw new Error(entry.file.name + " : " + e.message);
+      }
+    }
+    for (const {entry, body} of fresh) {
+      try {
+        entry.uploaded ??= await uploadReceipt(body, buildFileName({ ...rec, isPdf: true }), entry.uploadId, entry.file.name);
+        rec.receipts.push(entry.uploaded);
+      } catch (e) {
+        throw new Error("Téléversement de « " + entry.file.name + " » : " + e.message);
+      }
+    }
+    // Les lecteurs plus anciens peuvent encore ouvrir le premier reçu.
+    const primary = rec.receipts[0];
+    if (primary) {
+      const { photoId, photoUrl, photoName, isPdf } = primary;
+      Object.assign(rec, { photoId, photoUrl, photoName, isPdf });
     }
     if (!events.includes(evName)) events.push(evName);
     if (project && !projects.includes(project)) projects.push(project);
     expenses = existing ? expenses.map(x => x.id === rec.id ? rec : x) : [rec, ...expenses];
     await saveData();
-    if (file && existing) await deleteReceipt(existing.photoId);
+    await Promise.all([...removedReceiptIds].map(deleteReceipt));
     const wasEdit = !!existing; resetForm(evName, project); rebuildFilters(); render();
     toast(wasEdit ? "Modification enregistrée" : "Dépense enregistrée");
   } catch (e) {
@@ -1026,6 +1102,7 @@ const fxLine = e => e.currency && e.currency !== "CAD" ? fmtFx(e.fxAmount, e.cur
 const kmLine = e => e.km ? `${esc(String(e.km).replace(".", ","))} km × ${fmtKmRate(savedKmRate(e))}` : "";
 const paidChip = e => paid[e.event] ? ` <span class="chip !bg-emerald-50 !text-emerald-700"><i class="fa-solid fa-check"></i>Payé</span>` : "";
 const otherTaxLine = e => e.otherTax ? `<div class="text-xs font-normal text-slate-500">Autres taxes ${fmt(e.otherTax)}</div>` : "";
+const receiptIcon = e => receiptsFor(e).length > 1 ? "fa-layer-group" : (receiptsFor(e)[0]?.isPdf ? "fa-file-pdf" : "fa-image");
 const allocationLine = e => appliedPercent(e) === 100 ? "" :
   `<div class="text-xs font-normal text-slate-500">${formatPercent(appliedPercent(e))} de ${fmt(fullInvoice(e).total)}</div>`;
 function render() {
@@ -1041,7 +1118,7 @@ function render() {
     <td class="px-3 py-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">${fmt(e.total)}${allocationLine(e)}${otherTaxLine(e)}${fxLine(e) ? `<div class="text-xs font-normal text-slate-400">${esc(fxLine(e))}</div>` : ""}${e.payment === "cash" || e.payment === "transfer" ? `<div class="text-[11px] font-semibold text-amber-600">${PAYMENT_LABEL[e.payment]}</div>` : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) !== "none" ? fmt(e.tps) : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) === "qc" ? fmt(e.tvq) : ""}</td>
-    <td class="px-3 py-3 text-center">${e.photoId ? `<button data-view="${esc(e.id)}" title="Voir le reçu" class="btn w-8 h-8 bg-blue-50 text-blue-600 hover:bg-blue-100"><i class="fa-solid ${e.isPdf ? "fa-file-pdf" : "fa-image"}"></i></button>` : `<span class="text-slate-300">-</span>`}</td>
+    <td class="px-3 py-3 text-center">${receiptsFor(e).length ? `<button data-view="${esc(e.id)}" title="Voir les reçus" aria-label="Voir les reçus" class="btn w-8 h-8 bg-blue-50 text-blue-600 hover:bg-blue-100"><i class="fa-solid ${receiptIcon(e)}"></i></button>` : `<span class="text-slate-300">-</span>`}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right"><button data-edit="${esc(e.id)}" class="btn w-8 h-8 text-slate-500 hover:text-blue-600 hover:bg-blue-50" title="Modifier"><i class="fa-solid fa-pen"></i></button><button data-del="${esc(e.id)}" class="btn w-8 h-8 text-slate-400 hover:text-red-600 hover:bg-red-50" title="Supprimer"><i class="fa-solid fa-trash"></i></button></td></tr>`).join("")
     : `<tr><td colspan="11">${empty}</td></tr>`;
   cards.innerHTML = data.length ? data.map(e => `<div class="px-4 py-3.5 flex gap-3">
@@ -1060,7 +1137,7 @@ function render() {
       ${e.tip ? `<div class="text-xs text-slate-400 mt-1">Pourboire ${fmt(e.tip)}</div>` : ""}
       ${e.note ? `<div class="text-xs text-slate-500 italic mt-1 line-clamp-2">${esc(e.note)}</div>` : ""}
       <div class="flex gap-2 mt-2.5">
-        ${e.photoId ? `<button data-view="${esc(e.id)}" class="btn h-8 px-3 text-xs bg-blue-50 text-blue-700"><i class="fa-solid ${e.isPdf ? "fa-file-pdf" : "fa-image"}"></i>Reçu</button>` : ""}
+        ${receiptsFor(e).length ? `<button data-view="${esc(e.id)}" class="btn h-8 px-3 text-xs bg-blue-50 text-blue-700"><i class="fa-solid ${receiptIcon(e)}"></i>${receiptsFor(e).length === 1 ? "Reçu" : receiptsFor(e).length + " reçus"}</button>` : ""}
         <button data-edit="${esc(e.id)}" class="btn h-8 px-3 text-xs bg-slate-100 text-slate-700"><i class="fa-solid fa-pen"></i>Modifier</button>
         <button data-del="${esc(e.id)}" aria-label="Supprimer" class="btn h-8 w-8 text-xs bg-red-50 text-red-600 ml-auto"><i class="fa-solid fa-trash"></i></button>
       </div>
@@ -1089,7 +1166,7 @@ const deleteExpense = withMutation(async ev => {
   if (!e || !confirm("Voulez-vous vraiment supprimer cette dépense ?")) return;
   const backup = expenses.slice();
   try {
-    expenses = expenses.filter(x => x.id !== e.id); await saveData(); await deleteReceipt(e.photoId);
+    expenses = expenses.filter(x => x.id !== e.id); await saveData(); await Promise.all(receiptsFor(e).map(receipt => deleteReceipt(receipt.photoId)));
     if (editingId === e.id) resetForm(); rebuildFilters(); render(); toast("Dépense supprimée");
   } catch (err) { expenses = backup; await handleConflict(err); }
 });
@@ -1134,7 +1211,8 @@ $("del-event-btn").addEventListener("click", withMutation(async () => {
     expenses = expenses.filter(e => e.event !== name); events = events.filter(n => n !== name); delete paid[name];
     await saveData();
   } catch (e) { expenses = backup; events = backupEvents; paid = backupPaid; return handleConflict(e); }
-  await Promise.all(removed.map(e => deleteReceipt(e.photoId)));
+  const ids = new Set(removed.flatMap(e => receiptsFor(e).map(receipt => receipt.photoId)));
+  await Promise.all([...ids].map(deleteReceipt));
   if (editingId && !expenses.some(x => x.id === editingId)) resetForm();
   cf.event = ""; setFilterUI("event", ""); buildEventSelect(); rebuildFilters(); render(); toast(g.done + " supprimé");
 }));
@@ -1155,23 +1233,58 @@ $("paid-btn").addEventListener("click", withMutation(async () => {
 $("show-paid").addEventListener("change", () => { rebuildFilters(); render(); });
 
 // ---------- Visionneuse de reçu ----------
-function closeViewer() {
-  $("viewer").classList.add("hidden"); $("viewer-body").replaceChildren();
+let viewerReceipts = [], viewerRequest = 0;
+function resetViewerContent() {
+  const request = ++viewerRequest;
+  $("viewer-body").replaceChildren();
   if (viewerUrl) { URL.revokeObjectURL(viewerUrl); viewerUrl = null; }
+  return request;
 }
-async function openViewer(id) {
-  const e = expenses.find(x => x.id === id); if (!e?.photoId) return;
-  $("viewer-title").textContent = e.photoName || "Reçu";
-  const link = safeUrl(e.photoUrl); $("viewer-link").href = link || "#"; $("viewer-link").classList.toggle("hidden", !link);
-  $("viewer-body").textContent = "Chargement du reçu…"; $("viewer").classList.remove("hidden");
+function closeViewer() {
+  $("viewer").classList.add("hidden");
+  viewerReceipts = [];
+  resetViewerContent();
+}
+function openViewer(id) {
+  viewerReceipts = receiptsFor(expenses.find(x => x.id === id));
+  if (!viewerReceipts.length) return;
+  const list = $("viewer-list");
+  list.replaceChildren(...viewerReceipts.map((receipt, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = (index + 1) + " · " + (receiptLabel(receipt));
+    return option;
+  }));
+  list.value = "0";
+  $("viewer-list-wrap").classList.toggle("hidden", viewerReceipts.length === 1);
+  $("viewer").classList.remove("hidden");
+  showViewerReceipt(0);
+}
+async function showViewerReceipt(index) {
+  const receipt = viewerReceipts[index];
+  if (!receipt) return;
+  const request = resetViewerContent();
+  $("viewer-title").textContent = receiptLabel(receipt);
+  const link = safeUrl(receipt.photoUrl);
+  $("viewer-link").href = link || "#";
+  $("viewer-link").classList.toggle("hidden", !link);
+  $("viewer-body").textContent = "Chargement du reçu…";
   try {
-    const { buf, type } = await fetchReceipt(e.photoId);
-    viewerUrl = URL.createObjectURL(new Blob([buf], { type: e.isPdf ? "application/pdf" : (type || "image/jpeg") }));
-    const el = document.createElement(e.isPdf ? "iframe" : "img");
-    el.src = viewerUrl; el.className = e.isPdf ? "w-full h-[75vh] rounded-lg" : "max-w-full h-auto rounded-lg self-start"; el.alt = "Reçu";
+    const { buf, type } = await fetchReceipt(receipt.photoId);
+    if (request !== viewerRequest) return;
+    const pdf = receipt.isPdf || type === "application/pdf";
+    viewerUrl = URL.createObjectURL(new Blob([buf], { type: pdf ? "application/pdf" : (type || "image/jpeg") }));
+    const el = document.createElement(pdf ? "iframe" : "img");
+    el.src = viewerUrl;
+    el.className = pdf ? "w-full h-[75vh] rounded-lg" : "max-w-full h-auto rounded-lg self-start";
+    if (pdf) el.title = receiptLabel(receipt);
+    else el.alt = receiptLabel(receipt);
     $("viewer-body").replaceChildren(el);
-  } catch (err) { $("viewer-body").textContent = "Impossible d'afficher le reçu ici. Utilise « Ouvrir dans OneDrive »."; }
+  } catch (err) {
+    if (request === viewerRequest) $("viewer-body").textContent = "Impossible d'afficher le reçu ici. Utilise « Ouvrir dans OneDrive ».";
+  }
 }
+$("viewer-list").addEventListener("change", event => showViewerReceipt(Number(event.target.value)));
 $("viewer-close").addEventListener("click", closeViewer);
 $("viewer").addEventListener("click", e => { if (e.target === $("viewer")) closeViewer(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeViewer(); });
@@ -1183,6 +1296,7 @@ $("export-btn").addEventListener("click", async () => {
   const btn = $("export-btn"), label = btn.querySelector("span"), orig = label.textContent; btn.disabled = true;
   try {
     const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Dépenses"), money = '#,##0.00 "$"';
+    const receiptCount = data.reduce((max, e) => Math.max(max, receiptsFor(e).length), 1);
     ws.columns = [
       { header: "Date", key: "date", width: 12 }, ...(mode === "work" ? [{ header: "No de projet", key: "project", width: 13 }] : []), { header: CFG().g.label, key: "event", width: 26 }, ...(CFG().paidFeature ? [{ header: "Payé", key: "paid", width: 11 }] : []), { header: "Type de dépense", key: "type", width: 18 },
       { header: "Description", key: "desc", width: 24 }, { header: "Explication", key: "note", width: 36 },
@@ -1191,10 +1305,10 @@ $("export-btn").addEventListener("click", async () => {
       { header: "Sous-total ($)", key: "subtotal", width: 14 }, { header: "TPS ($)", key: "tps", width: 12 }, { header: "TVQ ($)", key: "tvq", width: 12 }, { header: "Autres taxes ($)", key: "otherTax", width: 18 },
       { header: "Pourboire ($)", key: "tip", width: 13 }, { header: "Total comptabilisé ($)", key: "total", width: 23 },
       { header: "Facture à 100 % ($)", key: "invoiceTotal", width: 20 }, { header: "Pourcentage appliqué", key: "appliedPercent", width: 23 },
-      { header: "Reçu", key: "receipt", width: 28 }
+      ...Array.from({ length: receiptCount }, (_, i) => ({ header: receiptCount === 1 ? "Reçu" : "Reçu " + (i + 1), key: "receipt" + i, width: 28 }))
     ];
     const head = ws.getRow(1); head.font = { bold: true }; head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-    ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: "A1", to: ws.getColumn("receipt").letter + "1" };
+    ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: "A1", to: ws.getColumn("receipt" + (receiptCount - 1)).letter + "1" };
     const moneyKeys = ["subtotal", "tps", "tvq", "otherTax", "tip", "total", "invoiceTotal"];
     let failed = 0;
     for (let i = 0; i < data.length; i++) {
@@ -1207,16 +1321,23 @@ $("export-btn").addEventListener("click", async () => {
       row.getCell("appliedPercent").numFmt = "0.00%";
       row.getCell("km").numFmt = "0.0"; row.getCell("fxAmount").numFmt = "#,##0.00"; row.getCell("fxRate").numFmt = "0.0000";
       row.alignment = { vertical: "middle", wrapText: true };
-      if (!e.photoId) continue;
-      if (e.isPdf) { const link = safeUrl(e.photoUrl); row.getCell("receipt").value = link ? { text: "PDF (ouvrir)", hyperlink: link } : "PDF (lien non valide)"; continue; }
-      try {
-        const { buf, type } = await fetchReceipt(e.photoId);
-        const bmp = await createImageBitmap(new Blob([buf])), s = Math.min(190 / bmp.width, 250 / bmp.height, 1);
-        const w = bmp.width * s, h = bmp.height * s; bmp.close?.();
-        const imgId = wb.addImage({ buffer: buf, extension: /png/.test(type) ? "png" : "jpeg" });
-        ws.addImage(imgId, { tl: { col: ws.getColumn("receipt").number - 1 + 0.05, row: row.number - 1 + 0.03 }, ext: { width: w, height: h } });
-        row.height = h * 0.75 + 6;
-      } catch (err) { failed++; row.getCell("receipt").value = "Reçu indisponible"; }
+      for (const [index, receipt] of receiptsFor(e).entries()) {
+        const key = "receipt" + index, cell = row.getCell(key);
+        if (receipt.isPdf) {
+          const link = safeUrl(receipt.photoUrl);
+          cell.value = link ? { text: receiptLabel(receipt), hyperlink: link } : "PDF (lien non valide)";
+          if (!link) failed++;
+          continue;
+        }
+        try {
+          const { buf, type } = await fetchReceipt(receipt.photoId);
+          const bmp = await createImageBitmap(new Blob([buf])), s = Math.min(190 / bmp.width, 250 / bmp.height, 1);
+          const w = bmp.width * s, h = bmp.height * s; bmp.close?.();
+          const imgId = wb.addImage({ buffer: buf, extension: /png/.test(type) ? "png" : "jpeg" });
+          ws.addImage(imgId, { tl: { col: ws.getColumn(key).number - 1 + 0.05, row: row.number - 1 + 0.03 }, ext: { width: w, height: h } });
+          row.height = Math.max(row.height || 0, h * 0.75 + 6);
+        } catch (err) { failed++; cell.value = "Reçu indisponible"; }
+      }
     }
     const n = data.length + 1, tot = k => r2(data.reduce((s, e) => s + ((k === "invoiceTotal" ? fullInvoice(e).total : e[k]) || 0), 0));
     const col = Object.fromEntries(moneyKeys.map(k => [k, ws.getColumn(k).letter]));
