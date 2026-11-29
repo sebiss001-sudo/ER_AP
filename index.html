@@ -198,7 +198,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
           <div id="tip-wrap" class="col-span-2 md:col-span-1"><label class="lbl" for="exp-tip">Pourboire ($)</label><input type="number" inputmode="decimal" step="0.01" min="0" id="exp-tip" placeholder="0.00" class="inp"></div>
         </div>
         <div class="grid grid-cols-2 gap-3 items-center">
-          <label class="lbl" for="exp-percent">Pourcentage appliqué (%)<input type="number" inputmode="decimal" min="0" max="100" step="0.01" value="100" required id="exp-percent" class="inp mt-1"></label>
+          <label class="lbl" for="exp-percent">Pourcentage appliqué (%)<input type="text" inputmode="decimal" value="100" required id="exp-percent" class="inp mt-1"></label>
           <div><span class="lbl">Montant comptabilisé</span><output id="applied-total" for="exp-amount exp-percent" class="font-semibold tabular-nums" aria-live="polite"></output></div>
         </div>
         <div id="tax-box" class="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 border border-slate-100 p-3">
@@ -561,8 +561,10 @@ const fullInvoice = expense => expense.invoice ?? expense;
 const appliedPercent = expense => expense.appliedPercent ?? 100;
 const formatPercent = percent => percent.toLocaleString("fr-CA", { maximumFractionDigits: 2 }) + " %";
 function formPercent() {
-  const field = $("exp-percent");
-  return field.value !== "" && field.validity.valid ? field.valueAsNumber : null;
+  const value = $("exp-percent").value.trim();
+  if (!/^(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(value)) return null;
+  const percent = Number(value.replace(",", "."));
+  return percent <= 100 ? percent : null;
 }
 function appliedAmounts(invoice, percent) {
   if (percent === 100) return { ...invoice };
