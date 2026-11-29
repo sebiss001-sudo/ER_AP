@@ -187,7 +187,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
       <fieldset class="space-y-3">
         <legend class="sec-title mb-3"><b>2</b>Montant</legend>
         <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-          <div id="payment-wrap"><label class="lbl" for="exp-payment">Payé par</label><select id="exp-payment" class="inp"><option value="card">Carte</option><option value="cash">Argent</option></select></div>
+          <div id="payment-wrap"><label class="lbl" for="exp-payment">Payé par</label><select id="exp-payment" class="inp"><option value="card">Carte</option><option value="cash">Argent</option><option value="transfer">Virement</option></select></div>
           <div id="currency-wrap"><label class="lbl" for="exp-currency">Devise du reçu</label><select id="exp-currency" class="inp"><option value="CAD">$ CA</option><option value="USD">$ US</option><option value="EUR">€ (euro)</option></select></div>
           <div id="tax-wrap" class="col-span-2 md:col-span-1"><label class="lbl" for="tax-mode">Mode de taxes</label><select id="tax-mode" class="inp"><option value="qc">Taxes incluses (QC)</option><option value="ca">Taxes incluses (CA)</option><option value="none">Sans taxes (hors CA)</option></select></div>
           <div id="usd-wrap" class="hidden col-span-2 md:col-span-1"><label id="fx-label" class="lbl" for="exp-usd">Montant sur le reçu ($ US)</label><input type="number" inputmode="decimal" step="0.01" min="0" id="exp-usd" class="inp" placeholder="0.00"></div>
@@ -325,6 +325,7 @@ const ONEDRIVE_HOSTS = /(^|\.)(onedrive\.live\.com|onedrive\.com|1drv\.ms|live\.
 const safeUrl = u => { try { const x = new URL(u); return x.protocol === "https:" && ONEDRIVE_HOSTS.test(x.hostname) ? x.href : null; } catch (_) { return null; } };
 const fmt = n => Number(n || 0).toLocaleString("fr-CA", { style: "currency", currency: "CAD" });
 const fmtUsd = n => Number(n || 0).toLocaleString("fr-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $ US";
+const PAYMENT_LABEL = { card: "Carte", cash: "Comptant", transfer: "Virement" };
 const CUR_LABEL = { USD: "$ US", EUR: "€" };
 const fmtFx = (n, c) => Number(n || 0).toLocaleString("fr-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + (CUR_LABEL[c] || c);
 const fmtRate = r => Number(r || 0).toLocaleString("fr-CA", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -339,14 +340,16 @@ let expenses = [], events = [], etag = null, editingId = null, viewerUrl = null;
 let loadingData = false, dataReady = false, mutationPending = false;
 let cf = {}, sort = { key: "date", dir: -1 };
 
+const EXTRA_TYPES = ["Avion", "Train", "Épicerie", "Inscription", "Adhésion, permis et cotisations", "Frais de bureau"];
+
 // ---------- Deux rapports : personnel et travail (données et reçus séparés) ----------
 const MODES = {
   personal: { receipts: "Reçus personnels", title: "Dépenses personnelles", icon: "fa-user", root: "", file: "depenses.json", hash: "perso", xls: "Rapport_Depenses", theme: "#0f172a",
-    types: ["Restaurant", "Hôtel", "Stationnement", "Taxi", "Essence", "Location auto", "Kilométrage", "Autre"],
+    types: ["Restaurant", "Hôtel", "Stationnement", "Taxi", "Essence", "Location auto", "Kilométrage", ...EXTRA_TYPES, "Autre"],
     kmRate: 0.73, tipTypes: null, fileParts: ["date", "type", "desc"], paidFeature: false,
     g: { label: "Événement", un: "un événement", le: "l'événement", Le: "L'événement", sel: "Choisir un événement…", nouveau: "➕ Nouvel événement…", ph: "Nom du nouvel événement", done: "Événement", nom: "le nom du nouvel événement" } },
   work: { receipts: "Reçus de travail", title: "Dépenses de travail", icon: "fa-briefcase", root: "Travail", file: "Travail/depenses-travail.json", hash: "travail", xls: "Rapport_Depenses_Travail", theme: "#3b0764",
-    types: ["Déplacement (avion / train)", "Hébergement", "Location voiture", "Métro / autobus", "Parcomètre", "Stationnement", "Taxi", "Repas", "Kilométrage", "Autre"],
+    types: ["Déplacement (avion / train)", "Hébergement", "Location voiture", "Métro / autobus", "Parcomètre", "Stationnement", "Taxi", "Repas", "Kilométrage", ...EXTRA_TYPES, "Autre"],
     kmRate: 0.72, tipTypes: ["Taxi", "Repas"], fileParts: ["date", "desc"], paidFeature: true,
     g: { label: "Numéro de rapport", un: "un numéro de rapport", le: "le numéro de rapport", Le: "Le numéro de rapport", sel: "Choisir un numéro de rapport…", nouveau: "➕ Nouveau numéro de rapport…", ph: "Nouveau numéro de rapport", done: "Numéro de rapport", nom: "le nouveau numéro de rapport" } }
 };
@@ -651,7 +654,7 @@ function tipAllowed() {
   return t !== KM && $("exp-currency").value === "CAD" && (!tt || tt.includes(t));
 }
 function applyModes() {
-  const km = $("exp-type").value === KM;
+  const type = $("exp-type").value, km = type === KM, flight = type === "Avion";
   if (km) { $("exp-currency").value = "CAD"; $("exp-payment").value = "card"; }
   const cur = $("exp-currency").value, fx = cur !== "CAD", cash = $("exp-payment").value === "cash", cashFx = fx && cash;
   $("km-wrap").classList.toggle("hidden", !km);
@@ -666,7 +669,7 @@ function applyModes() {
   $("tax-wrap").classList.toggle("hidden", km || fx);
   $("tax-box").classList.toggle("hidden", km || fx);
   const taxSelect = $("tax-mode");
-  if (km || fx) {
+  if (km || fx || flight) {
     if (previousTaxMode === null) previousTaxMode = taxSelect.value;
     taxSelect.value = "none";
     taxSelect.disabled = true;
@@ -690,7 +693,7 @@ function applyModes() {
     const a = num($("exp-usd").value), r = num($("exp-rate").value);
     $("exp-amount").value = a && r ? r2(a * r).toFixed(2) : "";
   }
-  $("amount-label").textContent = km ? `Montant (${fmtKmRate(kmRate)}/km)` : cashFx ? "Montant en $ CA (calculé)" : fx ? "Montant facturé sur la carte de crédit ($ CA)" : $("tax-mode").value !== "none" && $("amount-basis").value === "before" ? "Montant avant taxes et pourboire ($)" : $("tax-mode").value !== "none" ? "Montant payé, sans les autres taxes ($)" : "Montant total payé ($)";
+  $("amount-label").textContent = km ? `Montant (${fmtKmRate(kmRate)}/km)` : cashFx ? "Montant en $ CA (calculé)" : fx ? ($("exp-payment").value === "transfer" ? "Montant payé ($ CA)" : "Montant facturé sur la carte de crédit ($ CA)") : $("tax-mode").value !== "none" && $("amount-basis").value === "before" ? "Montant avant taxes et pourboire ($)" : $("tax-mode").value !== "none" ? "Montant payé, sans les autres taxes ($)" : "Montant total payé ($)";
   if (!editingId) $("photo-hint").textContent = km ? "(facultatif pour le kilométrage)" : "";
   calculateTaxes();
 }
@@ -831,7 +834,7 @@ function startEdit(id) {
   invalidateRateLookup();
   editingId = id; buildEventSelect(e.event); buildTypeSelect(e.type);
   $("exp-date").value = e.date || ""; $("exp-desc").value = e.desc || ""; buildProjectSelect(e.project || "");
-  $("exp-currency").value = ["USD", "EUR"].includes(e.currency) ? e.currency : "CAD"; $("exp-payment").value = e.payment === "cash" ? "cash" : "card";
+  $("exp-currency").value = ["USD", "EUR"].includes(e.currency) ? e.currency : "CAD"; $("exp-payment").value = Object.hasOwn(PAYMENT_LABEL, e.payment) ? e.payment : "card";
   $("exp-usd").value = e.fxAmount ? e.fxAmount.toFixed(2) : ""; $("exp-km").value = e.km || "";
   $("exp-rate").value = e.fxRate ? e.fxRate.toFixed(4) : ""; rateInfo = e.fxRate ? { rate: e.fxRate, date: e.fxRateDate, source: e.fxRateSource } : null;
   $("rate-status").textContent = e.fxRate ? (e.fxRateSource === "manuel" ? "Taux saisi manuellement." : `Banque du Canada, taux du ${fmtDate(e.fxRateDate)}.`) : "";
@@ -911,7 +914,7 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   if (isKm && !(num($("exp-km").value) > 0)) return alert("Entre la distance parcourue en km.");
   if (isFx && !(num($("exp-usd").value) > 0)) return alert(`Entre le montant en ${CUR_LABEL[cur]} inscrit sur le reçu.`);
   if (isCashFx && !(num($("exp-rate").value) > 0)) return alert("Entre le taux de change de la journée.");
-  if (!(amount > 0)) return alert(isFx && !isCashFx ? "Entre le montant facturé sur la carte de crédit en $ CA." : "Entre le montant de la dépense.");
+  if (!(amount > 0)) return alert(isFx && !isCashFx ? "Entre le montant payé en $ CA." : "Entre le montant de la dépense.");
   const percent = formPercent();
   if (percent === null) return alert("Entre un pourcentage de 0 à 100, avec au plus deux décimales.");
   if (!file && !existing && !isKm) return alert("Ajoute une photo ou un PDF du reçu.");
@@ -991,7 +994,7 @@ function getFiltered() {
   const k = sort.key;
   return d.sort((a, b) => sort.dir * (NUMERIC.includes(k) ? (a[k] || 0) - (b[k] || 0) : String(a[k] || "").localeCompare(String(b[k] || ""), "fr")));
 }
-const TYPE_ICONS = { "Déplacement (avion / train)": "fa-plane", "Hébergement": "fa-bed", "Location voiture": "fa-car", "Métro / autobus": "fa-bus", "Parcomètre": "fa-coins", "Repas": "fa-utensils", "Restaurant": "fa-utensils", "Hôtel": "fa-bed", "Stationnement": "fa-square-parking", "Taxi": "fa-taxi", "Essence": "fa-gas-pump", "Location auto": "fa-car", "Kilométrage": "fa-road", "Autre": "fa-receipt" };
+const TYPE_ICONS = { Avion: "fa-plane", Train: "fa-train", Épicerie: "fa-basket-shopping", Inscription: "fa-clipboard-list", "Adhésion, permis et cotisations": "fa-id-card", "Frais de bureau": "fa-briefcase", "Déplacement (avion / train)": "fa-plane", "Hébergement": "fa-bed", "Location voiture": "fa-car", "Métro / autobus": "fa-bus", "Parcomètre": "fa-coins", "Repas": "fa-utensils", "Restaurant": "fa-utensils", "Hôtel": "fa-bed", "Stationnement": "fa-square-parking", "Taxi": "fa-taxi", "Essence": "fa-gas-pump", "Location auto": "fa-car", "Kilométrage": "fa-road", "Autre": "fa-receipt" };
 const TYPE_COLORS = { "Déplacement (avion / train)": "bg-cyan-50 text-cyan-700", "Hébergement": "bg-violet-50 text-violet-600", "Location voiture": "bg-indigo-50 text-indigo-600", "Métro / autobus": "bg-lime-50 text-lime-700", "Parcomètre": "bg-sky-50 text-sky-600", "Repas": "bg-orange-50 text-orange-600", "Restaurant": "bg-orange-50 text-orange-600", "Hôtel": "bg-violet-50 text-violet-600", "Stationnement": "bg-sky-50 text-sky-600", "Taxi": "bg-yellow-50 text-yellow-600", "Essence": "bg-rose-50 text-rose-600", "Location auto": "bg-indigo-50 text-indigo-600", "Kilométrage": "bg-teal-50 text-teal-600" };
 const typeIcon = t => `<i class="fa-solid ${TYPE_ICONS[t] || "fa-receipt"}"></i>`;
 const typeColor = t => TYPE_COLORS[t] || "bg-slate-100 text-slate-500";
@@ -1012,7 +1015,7 @@ function render() {
     <td class="px-3 py-3 text-slate-700 max-w-[16rem]">${esc(e.desc || "")}${e.km ? `<div class="text-xs text-teal-700 mt-0.5">${kmLine(e)}</div>` : ""}${e.note ? `<div class="text-xs text-slate-400 mt-0.5 italic">${esc(e.note)}</div>` : ""}</td>
     <td class="px-3 py-3"><span class="chip ${typeColor(e.type)}">${typeIcon(e.type)}${esc(e.type || "-")}</span></td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-500 tabular-nums">${e.tip ? fmt(e.tip) : ""}</td>
-    <td class="px-3 py-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">${fmt(e.total)}${allocationLine(e)}${otherTaxLine(e)}${fxLine(e) ? `<div class="text-xs font-normal text-slate-400">${esc(fxLine(e))}</div>` : ""}${e.payment === "cash" ? `<div class="text-[11px] font-semibold text-amber-600">Comptant</div>` : ""}</td>
+    <td class="px-3 py-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">${fmt(e.total)}${allocationLine(e)}${otherTaxLine(e)}${fxLine(e) ? `<div class="text-xs font-normal text-slate-400">${esc(fxLine(e))}</div>` : ""}${e.payment === "cash" || e.payment === "transfer" ? `<div class="text-[11px] font-semibold text-amber-600">${PAYMENT_LABEL[e.payment]}</div>` : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) !== "none" ? fmt(e.tps) : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) === "qc" ? fmt(e.tvq) : ""}</td>
     <td class="px-3 py-3 text-center">${e.photoId ? `<button data-view="${esc(e.id)}" title="Voir le reçu" class="btn w-8 h-8 bg-blue-50 text-blue-600 hover:bg-blue-100"><i class="fa-solid ${e.isPdf ? "fa-file-pdf" : "fa-image"}"></i></button>` : `<span class="text-slate-300">-</span>`}</td>
@@ -1030,7 +1033,7 @@ function render() {
         ${e.currency !== "CAD" ? `<div class="whitespace-nowrap">${esc(fmtFx(e.fxAmount, e.currency))}</div>` : taxModeFor(e) !== "none" ? `<div class="whitespace-nowrap tabular-nums">TPS ${fmt(e.tps)}${taxModeFor(e) === "qc" ? ` · TVQ ${fmt(e.tvq)}` : ""}</div>` : ""}
       </div>
       ${e.km ? `<div class="text-xs text-teal-700 mt-1">${kmLine(e)}</div>` : ""}
-      ${e.payment === "cash" ? `<div class="text-xs text-amber-600 mt-1">Payé comptant${e.fxRate ? ` · taux ${fmtRate(e.fxRate)}` : ""}</div>` : ""}
+      ${e.payment === "cash" || e.payment === "transfer" ? `<div class="text-xs text-amber-600 mt-1">${e.payment === "transfer" ? "Payé par virement" : "Payé comptant"}${e.fxRate ? ` · taux ${fmtRate(e.fxRate)}` : ""}</div>` : ""}
       ${e.tip ? `<div class="text-xs text-slate-400 mt-1">Pourboire ${fmt(e.tip)}</div>` : ""}
       ${e.note ? `<div class="text-xs text-slate-500 italic mt-1 line-clamp-2">${esc(e.note)}</div>` : ""}
       <div class="flex gap-2 mt-2.5">
@@ -1173,7 +1176,7 @@ $("export-btn").addEventListener("click", async () => {
     let failed = 0;
     for (let i = 0; i < data.length; i++) {
       const e = data[i]; label.textContent = `Préparation… ${i + 1}/${data.length}`;
-      const row = ws.addRow({ date: e.date, project: e.project || "", paid: paid[e.event] ? "Oui (" + paid[e.event] + ")" : "Non", event: e.event || "", type: e.type || "", desc: e.desc || "", note: e.note || "", km: e.km || null, payment: e.payment === "cash" ? "Comptant" : "Carte", currency: e.currency || "CAD",
+      const row = ws.addRow({ date: e.date, project: e.project || "", paid: paid[e.event] ? "Oui (" + paid[e.event] + ")" : "Non", event: e.event || "", type: e.type || "", desc: e.desc || "", note: e.note || "", km: e.km || null, payment: Object.hasOwn(PAYMENT_LABEL, e.payment) ? PAYMENT_LABEL[e.payment] : PAYMENT_LABEL.card, currency: e.currency || "CAD",
         fxAmount: e.currency && e.currency !== "CAD" ? e.fxAmount : null, fxRate: e.fxRate || null,
         subtotal: e.subtotal || 0, tps: taxModeFor(e) !== "none" ? (e.tps || 0) : null, tvq: taxModeFor(e) === "qc" ? (e.tvq || 0) : null, otherTax: e.otherTax ?? null, tip: e.tip || 0, total: e.total || 0,
         invoiceTotal: fullInvoice(e).total || 0, appliedPercent: appliedPercent(e) / 100 });
