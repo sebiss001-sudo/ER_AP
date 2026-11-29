@@ -196,6 +196,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
             <div class="flex gap-2"><input type="number" inputmode="decimal" step="0.0001" min="0" id="exp-rate" class="inp tabular-nums" placeholder="0.0000"><button type="button" id="rate-refresh" title="Rechercher le taux en ligne" class="btn w-11 h-11 shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-600"><i class="fa-solid fa-rotate"></i></button></div>
             <p id="rate-status" class="text-[11px] text-slate-400 mt-1"></p>
           </div>
+          <div id="amount-basis-wrap" class="col-span-2 md:col-span-1"><label class="lbl" for="amount-basis">Montant saisi</label><select id="amount-basis" class="inp"><option value="inclusive">TPS et TVQ incluses, selon le mode</option><option value="before">Avant taxes et pourboire</option></select></div>
           <div class="col-span-2 md:col-span-1"><label id="amount-label" class="lbl" for="exp-amount">Montant total payé ($)</label><input type="number" inputmode="decimal" step="0.01" id="exp-amount" class="inp !font-semibold" placeholder="0.00"></div>
           <div id="tip-wrap" class="col-span-2 md:col-span-1"><label class="lbl" for="exp-tip">Pourboire ($)</label><input type="number" inputmode="decimal" step="0.01" min="0" id="exp-tip" placeholder="0.00" class="inp"></div>
         </div>
@@ -205,9 +206,14 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
         </div>
         <div id="tax-box" class="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 border border-slate-100 p-3">
           <div><label class="lbl !text-[10px]" for="exp-subtotal">Sous-total</label><input type="number" step="0.01" id="exp-subtotal" class="inp inp-sm !bg-white tabular-nums" readonly tabindex="-1"></div>
-          <div><label class="lbl !text-[10px]" for="exp-tps">TPS (5 %)</label><input type="number" step="0.01" id="exp-tps" class="inp inp-sm !bg-white tabular-nums !text-blue-700" readonly tabindex="-1"></div>
+          <div><label class="lbl !text-[10px]" for="exp-tps">TPS (5 %)</label><input type="number" step="0.01" id="exp-tps" min="0" class="inp inp-sm !bg-white tabular-nums !text-blue-700" readonly tabindex="-1"></div>
           <div><label class="lbl !text-[10px]" for="exp-tvq">TVQ (9,975 %)</label><input type="number" step="0.01" id="exp-tvq" class="inp inp-sm !bg-white tabular-nums !text-emerald-700" readonly tabindex="-1"></div>
-          <p class="col-span-3 text-[11px] text-slate-400">Montants de la facture à 100 %. Le pourboire est retiré avant le calcul des taxes.</p>
+          <div id="other-tax-wrap" class="col-span-3 grid grid-cols-2 gap-2">
+            <label class="lbl" for="other-tax">Autres taxes<input type="number" min="0" step="0.01" inputmode="decimal" id="other-tax" class="inp inp-sm mt-1" placeholder="0.00"></label>
+            <label class="lbl" for="other-tax-unit">Unité<select id="other-tax-unit" class="inp inp-sm mt-1"><option value="amount">$</option><option value="percent">%</option></select></label>
+          </div>
+          <p class="col-span-3 text-[11px] text-slate-500">Les autres taxes s’ajoutent à la facture. La TPS et la TVQ se calculent sans ces autres taxes.</p>
+          <div class="col-span-3"><span class="lbl">Total de la facture à 100 %</span><output id="invoice-total" class="font-semibold tabular-nums" aria-live="polite"></output></div>
         </div>
       </fieldset>
 
@@ -437,7 +443,7 @@ async function saveData() {
   const h = { "Content-Type": "application/json" };
   if (etag) h["If-Match"] = etag; // refuse d'écraser une version plus récente
   if (CFG().root) await ensureRootFolder(CFG().root);
-  const r = await graph("/special/approot:/" + encPath(CFG().file) + ":/content", { method: "PUT", headers: h, body: JSON.stringify({ version: 5, events, expenses, paid, projects, kmRates }) });
+  const r = await graph("/special/approot:/" + encPath(CFG().file) + ":/content", { method: "PUT", headers: h, body: JSON.stringify({ version: 6, events, expenses, paid, projects, kmRates }) });
   etag = (await r.json()).eTag;
 }
 // Les reçus sont identifiés par leur ID OneDrive. Les anciens liens restent valides.
@@ -555,7 +561,7 @@ function appliedAmounts(invoice, percent) {
   let cumulative = 0, previousRounded = 0;
   const result = { total: r2(invoice.total * factor) };
   // L’arrondi cumulatif répartit les cents sans changer le total comptabilisé.
-  for (const key of ["tps", "tvq", "tip"]) {
+  for (const key of ["tps", "tvq", "otherTax", "tip"]) {
     if (invoice[key] === null) { result[key] = null; continue; }
     cumulative += invoice[key];
     const rounded = r2(cumulative * factor);
@@ -565,23 +571,68 @@ function appliedAmounts(invoice, percent) {
   result.subtotal = r2(result.total - previousRounded);
   return result;
 }
-function calculateTaxes() {
-  const values = taxBreakdown(num($("exp-amount").value), num($("exp-tip").value), $("tax-mode").value);
-  $("exp-subtotal").value = values.subtotal.toFixed(2);
+let manualTps = null;
+function invoiceAmounts(amount, tip, taxMode, basis, tpsOverride, otherTaxValue, otherTaxUnit) {
+  let taxes;
+  if (basis === "before") {
+    taxes = {
+      subtotal: r2(amount),
+      tps: taxMode === "none" ? null : (taxMode === "ca" && tpsOverride !== null ? tpsOverride : r2(amount * 0.05)),
+      tvq: taxMode === "qc" ? r2(amount * 0.09975) : null
+    };
+  } else if (taxMode === "ca" && tpsOverride !== null) {
+    taxes = { subtotal: r2(amount - tip - tpsOverride), tps: tpsOverride, tvq: null };
+  } else {
+    taxes = taxBreakdown(amount, tip, taxMode);
+  }
+  const otherTax = taxMode === "none" ? null :
+    r2(otherTaxUnit === "percent" ? taxes.subtotal * (otherTaxValue / 100) : otherTaxValue);
+  const baseTotal = basis === "before" ? taxes.subtotal + (taxes.tps ?? 0) + (taxes.tvq ?? 0) + tip : amount;
+  return { ...taxes, tip, otherTax, total: r2(baseTotal + (otherTax ?? 0)) };
+}
+function readInvoice() {
+  const taxMode = $("tax-mode").value;
+  const basis = taxMode === "none" ? "inclusive" : $("amount-basis").value;
+  const amount = num($("exp-amount").value);
+  const tip = tipAllowed() ? num($("exp-tip").value) : 0;
+  const otherTaxValue = taxMode === "none" ? 0 : num($("other-tax").value);
+  const otherTaxUnit = $("other-tax-unit").value;
+  const tpsOverride = taxMode === "ca" ? manualTps : null;
+  return { taxMode, basis, amount, otherTaxValue, otherTaxUnit, tpsOverride,
+    invoice: invoiceAmounts(amount, tip, taxMode, basis, tpsOverride, otherTaxValue, otherTaxUnit) };
+}
+function calculateTaxes(preserveTpsInput = false) {
+  const { taxMode, amount, invoice } = readInvoice();
+  $("exp-subtotal").value = invoice.subtotal.toFixed(2);
   for (const key of ["tps", "tvq"]) {
     const field = $("exp-" + key);
-    field.disabled = values[key] === null;
-    field.value = values[key] === null ? "" : values[key].toFixed(2);
+    field.disabled = invoice[key] === null;
+    field.readOnly = key !== "tps" || taxMode !== "ca";
+    field.tabIndex = field.readOnly ? -1 : 0;
+    if (key !== "tps" || !preserveTpsInput) field.value = invoice[key] === null ? "" : invoice[key].toFixed(2);
   }
+  $("other-tax").disabled = taxMode === "none";
+  $("other-tax-unit").disabled = taxMode === "none";
+  $("amount-basis").disabled = taxMode === "none";
+  $("amount-basis-wrap").classList.toggle("hidden", taxMode === "none");
+  const percent = formPercent();
+  $("invoice-total").textContent = amount > 0 ? fmt(invoice.total) : "—";
+  $("applied-total").textContent = percent === null || amount <= 0 ? "—" : fmt(r2(invoice.total * (percent / 100)));
 }
-function showAppliedTotal() {
-  const percent = formPercent(), amount = num($("exp-amount").value);
-  $("applied-total").textContent = percent === null || amount <= 0 ? "—" : fmt(r2(amount * (percent / 100)));
+for (const id of ["exp-amount", "exp-tip", "exp-percent", "other-tax"]) {
+  $(id).addEventListener("input", () => calculateTaxes());
 }
-for (const id of ["exp-amount", "exp-tip"]) $(id).addEventListener("input", calculateTaxes);
-$("exp-amount").addEventListener("input", showAppliedTotal);
-$("exp-percent").addEventListener("input", showAppliedTotal);
-$("tax-mode").addEventListener("change", calculateTaxes);
+for (const id of ["other-tax-unit", "amount-basis", "tax-mode"]) {
+  $(id).addEventListener("change", () => applyModes());
+}
+$("exp-tps").addEventListener("input", () => {
+  const field = $("exp-tps");
+  manualTps = field.value !== "" && field.validity.valid ? field.valueAsNumber : null;
+  calculateTaxes(true);
+});
+$("exp-tps").addEventListener("blur", () => {
+  if ($("exp-tps").validity.valid) calculateTaxes();
+});
 
 // ---------- Kilométrage et devises étrangères ----------
 let previousTaxMode = null;
@@ -639,10 +690,9 @@ function applyModes() {
     const a = num($("exp-usd").value), r = num($("exp-rate").value);
     $("exp-amount").value = a && r ? r2(a * r).toFixed(2) : "";
   }
-  $("amount-label").textContent = km ? `Montant (${fmtKmRate(kmRate)}/km)` : cashFx ? "Montant en $ CA (calculé)" : fx ? "Montant facturé sur la carte de crédit ($ CA)" : "Montant total payé ($)";
+  $("amount-label").textContent = km ? `Montant (${fmtKmRate(kmRate)}/km)` : cashFx ? "Montant en $ CA (calculé)" : fx ? "Montant facturé sur la carte de crédit ($ CA)" : $("tax-mode").value !== "none" && $("amount-basis").value === "before" ? "Montant avant taxes et pourboire ($)" : $("tax-mode").value !== "none" ? "Montant payé, sans les autres taxes ($)" : "Montant total payé ($)";
   if (!editingId) $("photo-hint").textContent = km ? "(facultatif pour le kilométrage)" : "";
   calculateTaxes();
-  showAppliedTotal();
 }
 $("exp-type").addEventListener("change", () => { if ($("exp-type").value === KM) clearRate(); applyModes(); });
 $("exp-currency").addEventListener("change", () => { clearRate(); applyModes(); });
@@ -769,6 +819,7 @@ async function prepareReceipt(file) {
 function resetForm(keepEvent = "", keepProject = "") {
   invalidateRateLookup();
   previousTaxMode = null;
+  manualTps = null;
   editingId = null; $("expense-form").reset(); buildProjectSelect(keepProject); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
   clearReceiptPreview(); $("file-name").classList.add("hidden"); $("form-title").textContent = "Ajouter une dépense";
   $("submit-btn").textContent = "Enregistrer la dépense"; $("cancel-btn").classList.add("hidden"); $("photo-hint").textContent = "";
@@ -787,7 +838,12 @@ function startEdit(id) {
   previousTaxMode = null; $("tax-mode").disabled = false;
   const invoice = fullInvoice(e);
   $("tax-mode").value = taxModeFor(e);
-  $("exp-amount").value = invoice.total; $("exp-tip").value = invoice.tip ? invoice.tip.toFixed(2) : "";
+  manualTps = e.taxEntry?.tpsOverride ?? ($("tax-mode").value === "ca" && !e.taxEntry ? invoice.tps ?? null : null);
+  $("amount-basis").value = e.taxEntry?.basis ?? "inclusive";
+  $("other-tax-unit").value = e.taxEntry?.otherTaxUnit ?? "amount";
+  $("other-tax").value = e.taxEntry?.otherTaxValue ?? (invoice.otherTax || "");
+  $("exp-amount").value = e.taxEntry?.amount ?? r2(invoice.total - (invoice.otherTax || 0));
+  $("exp-tip").value = invoice.tip ? invoice.tip.toFixed(2) : "";
   $("exp-percent").value = appliedPercent(e);
   $("exp-note").value = e.note || ""; $("exp-photo").value = ""; $("exp-camera").value = ""; clearReceiptPreview(); $("file-name").classList.add("hidden");
   $("photo-hint").textContent = e.photoId ? "(laisser vide pour garder le reçu actuel)" : "";
@@ -848,27 +904,29 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   if (mode === "work" && !project) return alert("Entre le numéro de projet.");
   const isKm = $("exp-type").value === KM, cur = isKm ? "CAD" : $("exp-currency").value, isFx = cur !== "CAD";
   const pay = isKm ? "card" : $("exp-payment").value, isCashFx = isFx && pay === "cash";
-  const total = num($("exp-amount").value), dateV = $("exp-date").value;
+  const {taxMode, basis, amount, invoice, tpsOverride, otherTaxValue, otherTaxUnit} = readInvoice();
+  const dateV = $("exp-date").value;
+  if (taxMode === "ca" && !$("exp-tps").validity.valid) return alert("Entre un montant de TPS valide.");
+  if (taxMode !== "none" && !$("other-tax").validity.valid) return alert("Entre une valeur valide pour les autres taxes.");
   if (isKm && !(num($("exp-km").value) > 0)) return alert("Entre la distance parcourue en km.");
   if (isFx && !(num($("exp-usd").value) > 0)) return alert(`Entre le montant en ${CUR_LABEL[cur]} inscrit sur le reçu.`);
   if (isCashFx && !(num($("exp-rate").value) > 0)) return alert("Entre le taux de change de la journée.");
-  if (!(total > 0)) return alert(isFx && !isCashFx ? "Entre le montant facturé sur la carte de crédit en $ CA." : "Entre le montant de la dépense.");
+  if (!(amount > 0)) return alert(isFx && !isCashFx ? "Entre le montant facturé sur la carte de crédit en $ CA." : "Entre le montant de la dépense.");
   const percent = formPercent();
   if (percent === null) return alert("Entre un pourcentage de 0 à 100, avec au plus deux décimales.");
   if (!file && !existing && !isKm) return alert("Ajoute une photo ou un PDF du reçu.");
-  if (num($("exp-tip").value) > num($("exp-amount").value)) return alert("Le pourboire ne peut pas dépasser le montant total.");
+  if (invoice.subtotal < 0) return alert("La TPS et le pourboire ne peuvent pas dépasser le montant saisi.");
   // Détection de doublon : même date et même montant
-  const dups = expenses.filter(x => x.id !== editingId && x.date === dateV && Math.abs((fullInvoice(x).total || 0) - total) < 0.005);
+  const dups = expenses.filter(x => x.id !== editingId && x.date === dateV && Math.abs((fullInvoice(x).total || 0) - invoice.total) < 0.005);
   if (dups.length && !confirm("Attention, doublon possible. Cette dépense ressemble à :\n\n" +
     dups.map(d => `• ${d.date} · ${d.type || ""}${d.desc ? " · " + d.desc : ""} · ${fmt(fullInvoice(d).total)} (${d.event || "-"})`).join("\n") +
     "\n\nEnregistrer quand même?")) return;
 
   const btn = $("submit-btn"); btn.disabled = true; btn.textContent = "Enregistrement en cours…";
-  const taxMode = $("tax-mode").value, tip = tipAllowed() ? num($("exp-tip").value) : 0;
-  const invoice = { total, tip, ...taxBreakdown(total, tip, taxMode) };
+  const taxEntry = { basis, amount, tpsOverride, otherTaxValue, otherTaxUnit };
   const rec = {
     id: existing?.id || crypto.randomUUID(), date: $("exp-date").value, event: evName, ...(mode === "work" ? { project } : {}), type: $("exp-type").value, desc: $("exp-desc").value.trim(),
-    taxMode, invoice, appliedPercent: percent, ...appliedAmounts(invoice, percent), otherTax: 0,
+    taxMode, taxEntry, invoice, appliedPercent: percent, ...appliedAmounts(invoice, percent),
     note: $("exp-note").value.trim(),
     currency: cur, payment: pay, fxAmount: isFx ? num($("exp-usd").value) : 0, usd: cur === "USD" ? num($("exp-usd").value) : 0,
     fxRate: isCashFx ? num($("exp-rate").value) : 0, fxRateDate: isCashFx ? (rateInfo?.date || dateV) : "", fxRateSource: isCashFx ? (rateInfo?.source || "manuel") : "", km: isKm ? num($("exp-km").value) : 0, kmRate: isKm ? formKmRate() : 0,
@@ -941,6 +999,7 @@ const fmtDate = d => { if (!d) return ""; const [y, m, j] = d.split("-").map(Num
 const fxLine = e => e.currency && e.currency !== "CAD" ? fmtFx(e.fxAmount, e.currency) + (e.fxRate ? ` × ${fmtRate(e.fxRate)}` : "") : "";
 const kmLine = e => e.km ? `${esc(String(e.km).replace(".", ","))} km × ${fmtKmRate(savedKmRate(e))}` : "";
 const paidChip = e => paid[e.event] ? ` <span class="chip !bg-emerald-50 !text-emerald-700"><i class="fa-solid fa-check"></i>Payé</span>` : "";
+const otherTaxLine = e => e.otherTax ? `<div class="text-xs font-normal text-slate-500">Autres taxes ${fmt(e.otherTax)}</div>` : "";
 const allocationLine = e => appliedPercent(e) === 100 ? "" :
   `<div class="text-xs font-normal text-slate-500">${formatPercent(appliedPercent(e))} de ${fmt(fullInvoice(e).total)}</div>`;
 function render() {
@@ -953,7 +1012,7 @@ function render() {
     <td class="px-3 py-3 text-slate-700 max-w-[16rem]">${esc(e.desc || "")}${e.km ? `<div class="text-xs text-teal-700 mt-0.5">${kmLine(e)}</div>` : ""}${e.note ? `<div class="text-xs text-slate-400 mt-0.5 italic">${esc(e.note)}</div>` : ""}</td>
     <td class="px-3 py-3"><span class="chip ${typeColor(e.type)}">${typeIcon(e.type)}${esc(e.type || "-")}</span></td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-500 tabular-nums">${e.tip ? fmt(e.tip) : ""}</td>
-    <td class="px-3 py-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">${fmt(e.total)}${allocationLine(e)}${fxLine(e) ? `<div class="text-xs font-normal text-slate-400">${esc(fxLine(e))}</div>` : ""}${e.payment === "cash" ? `<div class="text-[11px] font-semibold text-amber-600">Comptant</div>` : ""}</td>
+    <td class="px-3 py-3 whitespace-nowrap text-right font-bold text-slate-900 tabular-nums">${fmt(e.total)}${allocationLine(e)}${otherTaxLine(e)}${fxLine(e) ? `<div class="text-xs font-normal text-slate-400">${esc(fxLine(e))}</div>` : ""}${e.payment === "cash" ? `<div class="text-[11px] font-semibold text-amber-600">Comptant</div>` : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) !== "none" ? fmt(e.tps) : ""}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) === "qc" ? fmt(e.tvq) : ""}</td>
     <td class="px-3 py-3 text-center">${e.photoId ? `<button data-view="${esc(e.id)}" title="Voir le reçu" class="btn w-8 h-8 bg-blue-50 text-blue-600 hover:bg-blue-100"><i class="fa-solid ${e.isPdf ? "fa-file-pdf" : "fa-image"}"></i></button>` : `<span class="text-slate-300">-</span>`}</td>
@@ -964,7 +1023,7 @@ function render() {
     <div class="flex-1 min-w-0">
       <div class="flex justify-between gap-2">
         <div class="font-semibold text-slate-900 truncate">${esc(e.desc || e.type || "-")}</div>
-        <div class="font-bold text-slate-900 tabular-nums whitespace-nowrap">${fmt(e.total)}${allocationLine(e)}</div>
+        <div class="font-bold text-slate-900 tabular-nums whitespace-nowrap">${fmt(e.total)}${allocationLine(e)}${otherTaxLine(e)}</div>
       </div>
       <div class="flex justify-between gap-2 text-xs text-slate-500 mt-0.5">
         <div class="truncate">${mode === "work" && e.project ? `<span class="font-semibold text-violet-700">${esc(e.project)}</span> · ` : ""}${esc(fmtDate(e.date))} · ${esc(e.event || "-")}${paid[e.event] ? " · payé" : ""}</div>
@@ -1103,20 +1162,20 @@ $("export-btn").addEventListener("click", async () => {
       { header: "Description", key: "desc", width: 24 }, { header: "Explication", key: "note", width: 36 },
       { header: "Km", key: "km", width: 9 }, { header: "Paiement", key: "payment", width: 13 }, { header: "Devise", key: "currency", width: 8 },
       { header: "Montant en devise", key: "fxAmount", width: 16 }, { header: "Taux de change", key: "fxRate", width: 14 },
-      { header: "Sous-total ($)", key: "subtotal", width: 14 }, { header: "TPS ($)", key: "tps", width: 12 }, { header: "TVQ ($)", key: "tvq", width: 12 },
+      { header: "Sous-total ($)", key: "subtotal", width: 14 }, { header: "TPS ($)", key: "tps", width: 12 }, { header: "TVQ ($)", key: "tvq", width: 12 }, { header: "Autres taxes ($)", key: "otherTax", width: 18 },
       { header: "Pourboire ($)", key: "tip", width: 13 }, { header: "Total comptabilisé ($)", key: "total", width: 23 },
       { header: "Facture à 100 % ($)", key: "invoiceTotal", width: 20 }, { header: "Pourcentage appliqué", key: "appliedPercent", width: 23 },
       { header: "Reçu", key: "receipt", width: 28 }
     ];
     const head = ws.getRow(1); head.font = { bold: true }; head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
     ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: "A1", to: ws.getColumn("receipt").letter + "1" };
-    const moneyKeys = ["subtotal", "tps", "tvq", "tip", "total", "invoiceTotal"];
+    const moneyKeys = ["subtotal", "tps", "tvq", "otherTax", "tip", "total", "invoiceTotal"];
     let failed = 0;
     for (let i = 0; i < data.length; i++) {
       const e = data[i]; label.textContent = `Préparation… ${i + 1}/${data.length}`;
       const row = ws.addRow({ date: e.date, project: e.project || "", paid: paid[e.event] ? "Oui (" + paid[e.event] + ")" : "Non", event: e.event || "", type: e.type || "", desc: e.desc || "", note: e.note || "", km: e.km || null, payment: e.payment === "cash" ? "Comptant" : "Carte", currency: e.currency || "CAD",
         fxAmount: e.currency && e.currency !== "CAD" ? e.fxAmount : null, fxRate: e.fxRate || null,
-        subtotal: e.subtotal || 0, tps: taxModeFor(e) !== "none" ? (e.tps || 0) : null, tvq: taxModeFor(e) === "qc" ? (e.tvq || 0) : null, tip: e.tip || 0, total: e.total || 0,
+        subtotal: e.subtotal || 0, tps: taxModeFor(e) !== "none" ? (e.tps || 0) : null, tvq: taxModeFor(e) === "qc" ? (e.tvq || 0) : null, otherTax: e.otherTax ?? null, tip: e.tip || 0, total: e.total || 0,
         invoiceTotal: fullInvoice(e).total || 0, appliedPercent: appliedPercent(e) / 100 });
       moneyKeys.forEach(k => row.getCell(k).numFmt = money);
       row.getCell("appliedPercent").numFmt = "0.00%";
