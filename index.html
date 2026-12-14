@@ -466,15 +466,14 @@ async function saveData() {
   etag = (await r.json()).eTag;
 }
 // Les reçus sont identifiés par leur ID OneDrive. Les anciens liens restent valides.
-async function uploadReceipt(body, name, uploadId, originalName) {
-  const folderId = await ensureRootFolder(CFG().receipts);
-  const filename = uploadId + "_" + name;
-  const r = await graph(`/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(filename)}:/content`,
+async function uploadReceipt(folderId, body, name, originalName) {
+  const path = `/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(name)}:/content`;
+  const r = await graph(path + "?@microsoft.graph.conflictBehavior=rename",
     { method: "PUT", headers: { "Content-Type": body.type || "application/octet-stream" }, body });
   const j = await r.json();
-  return { photoId: j.id, photoUrl: j.webUrl, photoName: name, storageName: j.name || filename, originalName, isPdf: true };
+  return { photoId: j.id, photoUrl: j.webUrl, photoName: j.name || name, storageName: j.name || name, originalName, isPdf: true };
 }
-async function findRootFolder(rootId, name) {
+async function findChildFolder(rootId, name) {
   try {
     const item = await (await graph("/items/" + encodeURIComponent(rootId) + ":/" + encodeURIComponent(name))).json();
     if (!item.folder) throw new Error("Un fichier porte déjà le nom « " + name + " ».");
@@ -487,15 +486,18 @@ async function findRootFolder(rootId, name) {
 async function ensureRootFolder(name) {
   const root = await (await graph("/special/approot")).json();
   if (!root.id) throw new Error("Le dossier de l’application est introuvable dans OneDrive.");
-  const id = await findRootFolder(root.id, name);
+  return ensureChildFolder(root.id, name);
+}
+async function ensureChildFolder(parentId, name) {
+  const id = await findChildFolder(parentId, name);
   if (id) return id;
   try {
-    const r = await graph("/items/" + encodeURIComponent(root.id) + "/children", { method: "POST", headers: { "Content-Type": "application/json" },
+    const r = await graph("/items/" + encodeURIComponent(parentId) + "/children", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" }) });
     return (await r.json()).id;
   } catch (e) {
     if (e.status === 409) {
-      const created = await findRootFolder(root.id, name);
+      const created = await findChildFolder(parentId, name);
       if (created) return created;
     }
     throw e;
@@ -831,7 +833,7 @@ for (const id of ["exp-camera", "exp-photo"]) {
   $(id).addEventListener("change", event => {
     if (!mutationPending) {
       for (const file of event.target.files) {
-        pendingReceipts.push({ file, uploadId: crypto.randomUUID() });
+        pendingReceipts.push({ file });
       }
       renderReceiptList();
     }
@@ -1018,9 +1020,15 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   const backup = expenses.slice(), backupEvents = events.slice(), backupProjects = projects.slice();
   try {
     const fresh = [];
+    const receiptFolderId = mode === "work"
+      ? await ensureChildFolder(await ensureRootFolder(CFG().root), folderName(project))
+      : pendingReceipts.length ? await ensureRootFolder(CFG().receipts) : null;
+    const receiptName = buildFileName(rec);
     for (const entry of pendingReceipts) {
       try {
-        const body = entry.uploaded ? null : await prepareReceipt(entry.file);
+        const upload = entry.uploaded;
+        const reusable = upload?.folderId === receiptFolderId && upload.name === receiptName;
+        const body = reusable ? null : await prepareReceipt(entry.file);
         fresh.push({ entry, body });
       } catch (e) {
         throw new Error(entry.file.name + " : " + e.message);
@@ -1028,8 +1036,11 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
     }
     for (const {entry, body} of fresh) {
       try {
-        entry.uploaded ??= await uploadReceipt(body, buildFileName({ ...rec, isPdf: true }), entry.uploadId, entry.file.name);
-        rec.receipts.push(entry.uploaded);
+        if (body) {
+          const receipt = await uploadReceipt(receiptFolderId, body, receiptName, entry.file.name);
+          entry.uploaded = { folderId: receiptFolderId, name: receiptName, receipt };
+        }
+        rec.receipts.push(entry.uploaded.receipt);
       } catch (e) {
         throw new Error("Téléversement de « " + entry.file.name + " » : " + e.message);
       }
