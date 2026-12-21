@@ -326,7 +326,9 @@ async function addFiles(files, saved=null) {
       text(`Lecture de ${file.name}…`);
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (!new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) throw new Error('ce fichier n’est pas un PDF valide');
-      const duplicate = [...documents].find(d=>d.size===bytes.length && d.bytes.every((v,i)=>v===bytes[i]));
+      const digest = crypto.subtle && new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+      const duplicate = [...documents].find(d=>d.size===bytes.length &&
+        (digest ? digest.every((v,i)=>v===d.digest[i]) : d.bytes.every((v,i)=>v===bytes[i])));
       if (duplicate) warn(file.name+' — contenu identique à '+duplicate.name+'. Les deux exemplaires sont inclus.');
       let source;
       try { source = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true }); }
@@ -343,8 +345,9 @@ async function addFiles(files, saved=null) {
       });
       const viewer = await task.promise;
       if (viewer.numPages !== size) throw new Error('le nombre de pages ne concorde pas');
-      const doc = { bytes, color:'hsl('+((205+sourceIndex++*137)%360)+' 74% 43%)', name: file.name, source, viewer, task, size: file.size };
+      const doc = { bytes, digest, color:'hsl('+((205+sourceIndex++*137)%360)+' 74% 43%)', name: file.name, source, viewer, task, size: file.size };
       if (saved) {
+        if (digest) doc.bytes=null;
         doc.cacheId=saved.ids[documents.size];
         doc.expiry=saved.expiry;
       }

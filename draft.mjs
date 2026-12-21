@@ -75,6 +75,7 @@ export async function cache(docs) {
     const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,doc.bytes);
     const expiry=Date.now()+day;
     await transact(store=>store.add({expiry,iv,data},id));
+    if (doc.digest) doc.bytes=null;
     doc.cacheId=id; doc.expiry=expiry;
   }
 }

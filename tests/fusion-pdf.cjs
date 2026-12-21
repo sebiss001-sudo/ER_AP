@@ -121,6 +121,15 @@ async function run() {
     await phone.getByRole('button',{name:'Monter la page 3'}).tap();
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);
+    const released = await phone.evaluate(async bytes=>{
+      const draft = await import('./draft.mjs');
+      const doc = {bytes:new Uint8Array(bytes),digest:true};
+      await draft.cache([doc]);
+      return doc.bytes===null;
+    }, Array.from(b.buffer));
+    assert.ok(released);
+    await phone.locator('#files:enabled').setInputFiles(b);
+    await phone.getByText(/contenu identique/).waitFor();
     await phone.close();
     assert.deepEqual(errors,[]);
     assert.ok(toolTraffic.length >= 4);
