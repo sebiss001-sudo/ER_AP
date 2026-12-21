@@ -396,9 +396,45 @@ function keepStaticAnnotations(page) {
   for (let i = annots.size() - 1; i >= 0; i--) {
     const ann = annots.lookupMaybe(i, PDFDict);
     const subtype = ann?.get(nameKey('Subtype'))?.toString();
+    if (subtype === '/Link') {
+      const action = ann.lookupMaybe(nameKey('A'), PDFDict);
+      const uri = action?.lookup(nameKey('URI'))?.decodeText?.();
+      if (action?.lookup(nameKey('S'))?.toString() === '/URI' && /^(https?:\/\/|mailto:)/i.test(uri)) {
+        const context = page.doc.context;
+        annots.set(i, context.register(context.obj({
+          Type:'Annot', Subtype:'Link', Rect:ann.lookup(nameKey('Rect')), Border:[0,0,0],
+          A:{S:'URI', URI:globalThis.PDFLib.PDFString.of(uri)}
+        })));
+        continue;
+      }
+    }
     if (!ann || !supportedAnnotations.has(subtype)) { annots.remove(i); continue; }
     for (const k of ['A','AA','JS','Popup','Parent','IRT','FS','Sound','Movie','RichMediaContent']) ann.delete(nameKey(k));
   }
+}
+function addBookmarks(out, ordered) {
+  const ctx = out.context;
+  const root = ctx.obj({Type:'Outlines'});
+  const parent = ctx.register(root);
+  let previous, last, count = 0;
+  ordered.forEach(({doc}, i) => {
+    if (doc === ordered[i-1]?.doc) return;
+    const item = ctx.obj({
+      Title:globalThis.PDFLib.PDFHexString.fromText(doc.name.replace(/\.pdf$/i,'')),
+      Parent:parent, Dest:[out.getPage(i).ref, 'Fit']
+    });
+    const ref = ctx.register(item);
+    if (previous) {
+      previous.set(nameKey('Next'), ref);
+      item.set(nameKey('Prev'), last);
+    } else root.set(nameKey('First'), ref);
+    previous = item;
+    last = ref;
+    count++;
+  });
+  root.set(nameKey('Last'), last);
+  root.set(nameKey('Count'), ctx.obj(count));
+  out.catalog.set(nameKey('Outlines'), parent);
 }
 async function exportPDF() {
   if (busy || !pages.length) return;
@@ -419,6 +455,8 @@ async function exportPDF() {
         out.addPage(page);
       }
     }
+    out.setTitle(basename);
+    addBookmarks(out, ordered);
     const bytes = await out.save({updateFieldAppearances: false});
     downloadUrl = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
     download.href = downloadUrl; download.download = `${basename}.pdf`; download.hidden = false;
