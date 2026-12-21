@@ -112,6 +112,18 @@ async function scenarios(browser, base) {
     const limit = touch ? 8000000 : 16000000;
     assert.ok(pixels<=limit && pixels>limit*0.95, String(pixels));
   }, {touch});
+  await scenario('06-espace', async ({page,input,a,b})=>{
+    // Simuler deux fichiers de 45 Mio sans allouer 90 Mio.
+    await page.evaluate(()=>Object.defineProperty(File.prototype,'size',{get:()=>45*1024*1024}));
+    await input.setInputFiles(b);
+    await page.getByRole('button',{name:'Retirer la page 1'}).click();
+    await input.setInputFiles(a);
+    await input.waitFor({state:'attached'});
+    assert.equal(await page.locator('#count').innerText(),'2 pages');
+    await page.locator('#undo').click();
+    await page.locator('#undo').click();
+    assert.match(await page.locator('#pages').innerText(),/B.pdf/);
+  });
   await scenario('06-historique', async ({page,frame,input,a,b,form})=>{
     await input.setInputFiles(a);
     await frame.getByRole('button',{name:'Retirer la page 1'}).click();

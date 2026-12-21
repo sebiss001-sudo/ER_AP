@@ -366,7 +366,8 @@ async function importFiles(files, saved) {
   if (!saved) draft.saving();
 
   releaseUnused();
-  let added = 0, totalSize = [...documents].reduce((sum, d) => sum + d.size, 0);
+  const active = new Set(pages.map(p=>p.doc));
+  let added = 0, totalSize = [...active].reduce((sum, d) => sum + d.size, 0);
   for (const file of files) {
     let task;
     try {
