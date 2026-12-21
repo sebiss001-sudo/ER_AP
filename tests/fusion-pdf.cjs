@@ -158,6 +158,16 @@ async function scenarios(browser, base) {
     await frame.getByText(/Formulaire.pdf.*signature numérique/).waitFor();
     assert.equal(await frame.locator('#count').innerText(),'1 page');
   });
+  await scenario('09-lecture', async ({page,frame,input,a,b,form})=>{
+    const damaged = await PDFDocument.load(b.buffer);
+    damaged.context.register(damaged.context.obj('RepereFictif'));
+    const raw = Buffer.from(await damaged.save({useObjectStreams:false}));
+    raw.write('!',raw.indexOf('/RepereFictif'));
+    await input.setInputFiles([{...b,buffer:raw}]);
+    await frame.locator('#files:enabled').waitFor({state:'attached'});
+    assert.match(await frame.locator('#issues').innerText(),/fichier réparé/);
+    assert.equal(await frame.locator('#count').innerText(),'1 page');
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {

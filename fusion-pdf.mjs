@@ -362,7 +362,12 @@ async function addFiles(files, saved=null) {
       if (duplicate) warn(file.name+' — contenu identique à '+duplicate.name+'. Les deux exemplaires sont inclus.');
       let source;
       try { source = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true }); }
-      catch (e) { throw new Error(e?.name === 'EncryptedPDFError' || /encrypt/i.test(e?.message ?? '') ? 'le PDF est protégé; utilise une copie non protégée' : 'le PDF est illisible ou endommagé'); }
+      catch (e) {
+        if (/encrypt/i.test(e?.name+' '+e?.message)) throw new Error('le PDF est protégé; utilise une copie non protégée');
+        try { source = await PDFDocument.load(bytes, { updateMetadata:false, throwOnInvalidObject:false }); }
+        catch { throw new Error('le PDF est illisible ou endommagé'); }
+        warn(file.name+' — fichier réparé, vérifier le résultat.');
+      }
       const size = source.getPageCount();
       if (!size) throw new Error('ce PDF ne contient aucune page');
       if (size > MAX_PAGES || (!saved && size + pages.length > MAX_PAGES)) throw new Error('la limite est de 200 pages au total');
