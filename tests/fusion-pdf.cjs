@@ -121,6 +121,13 @@ async function run() {
     await phone.getByRole('button',{name:'Monter la page 3'}).tap();
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);
+    const plan = await PDFDocument.create();
+    plan.addPage([2592,3456]).drawText('2 mm', {size:5.67,x:250,y:450});
+    await input.setInputFiles([{...a,buffer:Buffer.from(await plan.save())}]);
+    await frame.locator('#preview:visible').waitFor();
+    await frame.locator('#plus').evaluate(btn=>{for(let i=0;i<12;i++)btn.click();});
+    await frame.locator('#preview[height="5400"]').waitFor({timeout:5000});
+    assert.equal(await frame.locator('#preview').getAttribute('width'),'4050');
     await phone.close();
     assert.deepEqual(errors,[]);
     assert.ok(toolTraffic.length >= 4);
