@@ -168,6 +168,18 @@ async function scenarios(browser, base) {
     assert.match(await frame.locator('#issues').innerText(),/fichier réparé/);
     assert.equal(await frame.locator('#count').innerText(),'1 page');
   });
+  await scenario('10-deblocage', async ({page,frame,input,a,b,form})=>{
+    await input.setInputFiles([a,b]);
+    await frame.getByText('3 pages',{exact:true}).waitFor();
+    await frame.getByRole('button',{name:'Monter la page 3'}).click();
+    await page.evaluate(()=>{
+      const list=document.querySelector('#pages');
+      list.replaceChildren=()=>{delete list.replaceChildren; throw Error('Interruption fictive');};
+    });
+    await page.locator('#save').click();
+    assert.equal(await page.locator('#save').isEnabled(),true);
+    assert.match(await page.locator('#status').innerText(),/Impossible de créer/);
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
