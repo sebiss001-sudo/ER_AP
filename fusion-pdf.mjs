@@ -234,7 +234,7 @@ function move(id, target, direction) {
   draft.checkpoint(pages,selected);
   invalidateDownload(); showPages({id, direction}); text(`Page déplacée à la position ${target + 1}.`);
 }
-function release(doc) { documents.delete(doc); void doc.task.destroy().catch(() => {}); }
+function release(doc) { if (doc.cacheId) draft.forget([doc.cacheId]); documents.delete(doc); void doc.task.destroy().catch(() => {}); }
 function remove(id, batch=false) {
   if (busy) return;
   const ids=batch ? marked : new Set([id]);

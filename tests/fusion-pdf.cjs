@@ -114,6 +114,19 @@ async function run() {
     await frame.getByRole('button',{name:'Tout retirer'}).click();
     assert.equal(await frame.locator('#count').innerText(),'0 page');
     assert.equal(await downloadButton.isDisabled(),true);
+    const records = ()=>frame.locator('body').evaluate(()=>new Promise((resolve,reject)=>{
+      const db=indexedDB.open('erap-pdf-v1');
+      db.onsuccess=()=>{
+        const count=db.result.transaction('files').objectStore('files').count();
+        count.onsuccess=()=>{db.result.close();resolve(count.result);};
+        count.onerror=()=>reject(count.error);
+      };
+    }));
+    const initial = await records();
+    await input.setInputFiles([b,a]);
+    await frame.getByRole('button',{name:'Retirer la page 1'}).click();
+    await frame.locator('#clear').click();
+    assert.equal(await records(),initial);
     const phone = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     await phone.goto(base + '/fusion-pdf.html');
     await phone.locator('#files:enabled').setInputFiles([a,b]);
