@@ -114,6 +114,28 @@ async function run() {
     await frame.getByRole('button',{name:'Tout retirer'}).click();
     assert.equal(await frame.locator('#count').innerText(),'0 page');
     assert.equal(await downloadButton.isDisabled(),true);
+    const plans = await PDFDocument.create();
+    const image = await plans.embedPng(await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 120;
+      const ctx = c.getContext('2d'), pixels = ctx.createImageData(120,120);
+      crypto.getRandomValues(new Uint8Array(pixels.data.buffer));
+      ctx.putImageData(pixels,0,0);
+      return c.toDataURL();
+    }));
+    for (let i=0;i<4;i++) plans.addPage([500+i,600]).drawImage(image);
+    await input.setInputFiles([{...a,buffer:Buffer.from(await plans.save())},b]);
+    async function exportSize(widths) {
+      const event = page.waitForEvent('download');
+      await frame.locator('#save:enabled').click();
+      const bytes = await fs.readFile(await (await event).path());
+      assert.deepEqual((await PDFDocument.load(bytes)).getPages().map(p=>p.getWidth()), widths);
+      return bytes.length;
+    }
+    const grouped = await exportSize([500,501,502,503,401]);
+    for (const i of [5,4,3]) await frame.getByRole('button',{name:'Monter la page '+i}).click();
+    const mixed = await exportSize([500,401,501,502,503]);
+    assert.ok(Math.abs(mixed/grouped-1)<=0.05, grouped+' / '+mixed);
     const phone = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     await phone.goto(base + '/fusion-pdf.html');
     await phone.locator('#files:enabled').setInputFiles([a,b]);

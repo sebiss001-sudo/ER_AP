@@ -407,17 +407,21 @@ async function exportPDF() {
   busy = true; showPages(); invalidateDownload(); text('Assemblage du PDF…');
   try {
     const out = await PDFDocument.create();
-    for (let i = 0; i < ordered.length;) {
-      const { doc } = ordered[i];
-      const indices = [];
-      do { indices.push(ordered[i++].index); } while (i < ordered.length && ordered[i].doc === doc);
-      const copies = await out.copyPages(doc.source, indices);
-      for (const page of copies) {
-        const turn = ordered[out.getPageCount()].turn;
-        if (turn) page.setRotation(globalThis.PDFLib.degrees((page.getRotation().angle+turn)%360));
-        keepStaticAnnotations(page);
-        out.addPage(page);
-      }
+    // Une seule copie par source conserve les ressources partagées.
+    const groups = new Map(), copies = new Map();
+    for (const p of ordered) {
+      if (!groups.has(p.doc)) groups.set(p.doc, []);
+      groups.get(p.doc).push(p);
+    }
+    for (const [doc, group] of groups) {
+      const batch = await out.copyPages(doc.source, group.map(p => p.index));
+      group.forEach((p, i) => copies.set(p, batch[i]));
+    }
+    for (const p of ordered) {
+      const page = copies.get(p);
+      if (p.turn) page.setRotation(globalThis.PDFLib.degrees((page.getRotation().angle+p.turn)%360));
+      keepStaticAnnotations(page);
+      out.addPage(page);
     }
     const bytes = await out.save({updateFieldAppearances: false});
     downloadUrl = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
