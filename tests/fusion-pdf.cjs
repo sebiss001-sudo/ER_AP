@@ -122,6 +122,16 @@ async function run() {
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);
     await phone.close();
+    await input.setInputFiles(a);
+    await frame.getByRole('button',{name:'Retirer la page 1'}).click();
+    await input.setInputFiles(b);
+    await frame.locator('#save:enabled').waitFor();
+    assert.equal(await frame.locator('#undo').isEnabled(),true);
+    await frame.locator('#undo').click();
+    assert.equal(await frame.locator('#count').innerText(),'1 page');
+    await frame.locator('#undo').click();
+    assert.equal(await frame.locator('#count').innerText(),'2 pages');
+    assert.doesNotMatch(await frame.locator('#pages').innerText(),/B.pdf/);
     assert.deepEqual(errors,[]);
     assert.ok(toolTraffic.length >= 4);
     assert.ok(toolTraffic.every(r => r.method() === 'GET' && r.url().startsWith(base + '/')));
