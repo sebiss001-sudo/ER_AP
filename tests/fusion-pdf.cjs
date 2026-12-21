@@ -83,6 +83,24 @@ async function scenarios(browser, base) {
     assert.equal(links.size(),1);
     assert.equal(lookup(lookup(links.lookup(0),'A'),'URI').decodeText(),uri);
   });
+  await scenario('14-calques', async ({page,frame,input,a,b,form})=>{
+    const {PDFName, PDFString} = require('../vendor/pdf-fusion/pdf-lib.min.js');
+    const layerDoc = await PDFDocument.load(a.buffer);
+    const ctx = layerDoc.context;
+    const layer = ctx.register(ctx.obj({Type:'OCG',Name:PDFString.of('Structure')}));
+    layerDoc.catalog.set(PDFName.of('OCProperties'),ctx.obj({OCGs:[layer],D:{OFF:[layer]}}));
+    layerDoc.getPage(0).node.Resources().set(PDFName.of('Properties'),ctx.obj({Structure:layer}));
+    a.buffer = Buffer.from(await layerDoc.save());
+    await input.setInputFiles([b,a]);
+    await frame.locator('#filename').fill('Reçus fictifs');
+    const exported = page.waitForEvent('download');
+    await frame.locator('#save:enabled').click();
+    const output = await PDFDocument.load(await fs.readFile(await (await exported).path()));
+    const props = output.catalog.lookup(PDFName.of('OCProperties'));
+    assert.ok(props);
+    const off = props.lookup(PDFName.of('D')).lookup(PDFName.of('OFF'));
+    assert.equal(off.get(0),output.getPage(1).node.Resources().lookup(PDFName.of('Properties')).get(PDFName.of('Structure')));
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {

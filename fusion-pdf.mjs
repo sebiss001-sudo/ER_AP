@@ -436,6 +436,27 @@ function addBookmarks(out, ordered) {
   root.set(nameKey('Count'), ctx.obj(count));
   out.catalog.set(nameKey('Outlines'), parent);
 }
+// Copier le catalogue avec les pages pour partager les mêmes références de calques.
+async function copyWithLayers(out, source, indices, layers) {
+  const properties = source.catalog.lookupMaybe(nameKey('OCProperties'), PDFDict);
+  if (!properties) return out.copyPages(source, indices);
+  const node = source.getPage(indices[0]).node;
+  const key = nameKey('ERAPLayers'+crypto.randomUUID());
+  node.set(key, properties);
+  let copies;
+  try { copies = await out.copyPages(source, indices); }
+  finally { node.delete(key); }
+  const copied = copies[0].node.lookup(key);
+  copies[0].node.delete(key);
+  const groups = copied.lookup(nameKey('OCGs'), PDFArray).asArray();
+  const config = copied.lookup(nameKey('D'), PDFDict);
+  const enabled = config.lookupMaybe(nameKey('ON'), PDFArray)?.asArray() || [];
+  const disabled = config.lookupMaybe(nameKey('OFF'), PDFArray)?.asArray() || [];
+  const hidden = config.lookup(nameKey('BaseState'))?.toString()==='/OFF';
+  layers.all.push(...groups);
+  layers.off.push(...groups.filter(ref=>disabled.includes(ref) || (hidden && !enabled.includes(ref))));
+  return copies;
+}
 async function exportPDF() {
   if (busy || !pages.length) return;
   const ordered = pages.slice();
@@ -443,6 +464,7 @@ async function exportPDF() {
   busy = true; showPages(); invalidateDownload(); text('Assemblage du PDF…');
   try {
     const out = await PDFDocument.create();
+    const layers = {all:[], off:[]};
     // Une seule copie par source conserve les ressources partagées.
     const groups = new Map(), copies = new Map();
     for (const p of ordered) {
@@ -450,7 +472,7 @@ async function exportPDF() {
       groups.get(p.doc).push(p);
     }
     for (const [doc, group] of groups) {
-      const batch = await out.copyPages(doc.source, group.map(p => p.index));
+      const batch = await copyWithLayers(out, doc.source, group.map(p => p.index), layers);
       group.forEach((p, i) => copies.set(p, batch[i]));
     }
     for (const p of ordered) {
@@ -461,6 +483,9 @@ async function exportPDF() {
     }
     out.setTitle(basename);
     addBookmarks(out, ordered);
+    if (layers.all.length) out.catalog.set(nameKey('OCProperties'), out.context.obj({
+      OCGs:layers.all, D:{BaseState:'ON', OFF:layers.off, Order:layers.all}
+    }));
     const bytes = await out.save({updateFieldAppearances: false});
     downloadUrl = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
     download.href = downloadUrl; download.download = `${basename}.pdf`; download.hidden = false;
