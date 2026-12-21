@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Combiner des PDF · ER_AP</title>
+<link rel="stylesheet" href="./fusion-pdf.css">
+<script defer src="./vendor/pdf-fusion/pdf-lib.min.js"></script>
+<script type="module" src="./fusion-pdf.mjs"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="eyebrow">ER_AP</p><h1>Combiner des PDF</h1></div>
+    <span class="privacy">Traitement local</span>
+  </header>
+  <div class="status" id="draft" role="status">Récupération après actualisation · fichiers chiffrés sur cet appareil pendant 24 h maximum avant expiration.</div>
+  <div class="bar" id="drop-zone">
+    <label class="button primary" for="files" aria-disabled="true">Ajouter des PDF</label>
+    <input id="files" type="file" accept=".pdf,application/pdf" multiple disabled>
+    <button id="position" disabled>Déplacer vers…</button>
+    <button id="grid" aria-pressed="false">▦ Grille</button>
+    <button id="undo" disabled>↶ Annuler</button>
+    <button id="left" title="Tourner de 90° à gauche" aria-label="Tourner à gauche">↺</button>
+    <button id="right" title="Tourner de 90° à droite" aria-label="Tourner à droite">↻</button>
+    <button id="batch" hidden></button><button id="uncheck" hidden>Désélectionner</button>
+    <button type="button" id="clear" disabled>Tout retirer</button>
+  </div>
+  <aside id="warnings" hidden><button id="dismiss">Fermer</button><strong>À vérifier</strong><div id="issues" role="alert"></div></aside>
+  <div class="workspace">
+    <section class="rail" aria-labelledby="rail-title">
+      <div class="rail-title"><h2 id="rail-title">Pages</h2><input id="scale" aria-label="Taille des vignettes" type="range" min="136" max="340" value="184"><span id="count">0 page</span></div>
+      <ol id="pages"></ol>
+      <p id="rail-empty">Les pages apparaîtront ici, dans l’ordre du PDF final.</p>
+    </section>
+    <div id="split" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Largeur des vignettes" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35"></div>
+    <section class="paper" aria-labelledby="preview-title">
+      <nav aria-label="Feuilleter"><button id="prev" aria-label="Page précédente">←</button>
+      <h2 id="preview-title" aria-live="polite">Aperçu</h2>
+      <button id="next" aria-label="Page suivante">→</button><button id="minus" aria-label="Réduire">−</button><button id="fit">100 %</button><button id="plus" aria-label="Agrandir">+</button>
+      <button id="full" aria-label="Plein écran" title="Plein écran">⛶</button></nav>
+      <p id="preview-caption">Sélectionne une vignette pour agrandir la page.</p>
+      <div id="view"><canvas id="preview" hidden aria-label="Aperçu de la page"></canvas></div>
+    </section>
+  </div>
+  <div class="status" id="status" role="status" aria-live="polite">Les fichiers d’origine ne sont ni modifiés ni téléversés. PDF non protégés, formulaires à aplatir : 80 Mio et 200 pages au total.</div>
+  <footer>
+    <div class="name"><label for="filename">Nom du fichier</label><input id="filename" type="text" value="PDF-combine.pdf" maxlength="130" autocomplete="off"></div>
+    <span title="Estimation avant export selon le poids moyen des pages sources" id="size"></span><button type="button" class="primary" id="save" disabled>Enregistrer sous</button>
+    <a class="button" id="download" hidden>Télécharger à nouveau</a>
+  </footer>
+  <p id="open-help" hidden>Si le téléchargement ne démarre pas, <a id="open-pdf" target="_blank" rel="noopener">ouvre le PDF</a> et utilise le menu Fichier du navigateur.</p>
+</main>
+</body>
+</html>

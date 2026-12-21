@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#0f172a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Dépenses">
-<title>Suivi des dépenses professionnelles</title>
+<meta name="apple-mobile-web-app-title" content="Dépenses MD">
+<title>Dépenses MD</title>
 <!-- Bibliothèques externes verrouillées par empreinte (SRI) : le navigateur refuse tout fichier modifié -->
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js" integrity="sha384-OJTwghM0Gh3Zc+gmd6l0lz1pFw9KuHHq0mSEZgmQEKgMnuSWWDb3bU9KzuD7w2hU" crossorigin="anonymous"></script>
@@ -15,6 +15,7 @@
 <script src="./vendor/jszip-3.10.1.min.js" defer></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
 <style>
+body:not([data-mode="personal"]) #paste-receipt{display:none}
 :root{--safe-b:env(safe-area-inset-bottom,0px)}
 body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 .lbl{display:block;font-size:.72rem;font-weight:600;color:#64748b;margin-bottom:.3rem;letter-spacing:.01em}
@@ -35,22 +36,6 @@ select.inp-sm{padding-right:1.8rem;background-position:right .5rem center}
 .ticon{width:2.5rem;height:2.5rem;border-radius:.8rem;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:#eff6ff;color:#2563eb}
 thead.sticky-h th{position:sticky;top:0;z-index:1}
 #toast{transition:opacity .2s,transform .2s}
-/* ---------- Mode travail : accent violet ---------- */
-body:not([data-mode="work"]) .work-only{display:none!important}
-body[data-mode="work"] .hide-work{display:none!important}
-body[data-mode="work"] .bg-blue-600{background-color:#7c3aed}
-body[data-mode="work"] .hover\:bg-blue-700:hover{background-color:#6d28d9}
-body[data-mode="work"] .bg-blue-50{background-color:#f5f3ff}
-body[data-mode="work"] .hover\:bg-blue-100:hover{background-color:#ede9fe}
-body[data-mode="work"] .hover\:bg-blue-50:hover{background-color:#f5f3ff}
-body[data-mode="work"] .text-blue-500{color:#8b5cf6}
-body[data-mode="work"] .text-blue-600,body[data-mode="work"] .hover\:text-blue-600:hover{color:#7c3aed}
-body[data-mode="work"] .text-blue-700{color:#6d28d9}
-body[data-mode="work"] .text-blue-300{color:#c4b5fd}
-body[data-mode="work"] .shadow-blue-600\/30{--tw-shadow-color:#7c3aed4d}
-body[data-mode="work"] .inp:focus{border-color:#7c3aed;box-shadow:0 0 0 3px #7c3aed26}
-body[data-mode="work"] .sec-title b{background:#f5f3ff;color:#7c3aed}
-body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to bottom right,#3b0764,#6d28d9);border-color:#4c1d95!important}
 
 @media (max-width:767px){
   .inp{font-size:16px} /* évite le zoom automatique sur iPhone */
@@ -69,7 +54,7 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
   <div class="bg-white p-8 rounded-3xl shadow-2xl max-w-sm w-full text-center space-y-5">
     <div class="w-16 h-16 bg-blue-600 text-white rounded-2xl mx-auto flex items-center justify-center text-2xl shadow-lg shadow-blue-600/30"><i class="fa-solid fa-receipt"></i></div>
     <div class="space-y-1">
-      <h1 class="font-bold text-xl text-slate-900">Suivi des dépenses</h1>
+      <h1 class="font-bold text-xl text-slate-900">Dépenses MD</h1>
       <p class="text-sm text-slate-500">Connecte-toi avec ton compte Microsoft. Tes reçus et tes données sont enregistrés dans ton OneDrive.</p>
     </div>
     <button id="login-btn" class="btn w-full bg-blue-600 hover:bg-blue-700 text-white h-12 text-sm shadow-md"><i class="fa-brands fa-microsoft"></i>Se connecter avec Microsoft</button>
@@ -100,38 +85,54 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
   <div class="min-h-full flex items-center justify-center p-5" style="padding-top:max(1.25rem,env(safe-area-inset-top));padding-bottom:max(1.25rem,env(safe-area-inset-bottom))">
     <div class="w-full max-w-2xl space-y-6">
       <div class="text-center space-y-1">
-        <h1 class="text-white text-2xl font-bold">Quel rapport de dépenses?</h1>
+        <h1 class="text-white text-2xl font-bold">Accueil</h1>
         <p id="mode-user" class="text-slate-400 text-sm"></p>
       </div>
       <div class="grid md:grid-cols-2 gap-4">
         <button data-mode-btn="personal" class="group text-left bg-white rounded-3xl p-6 shadow-xl hover:-translate-y-0.5 transition">
-          <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-2xl text-white shadow-lg" style="background:#2563eb"><i class="fa-solid fa-user"></i></div>
-          <div class="mt-4 font-bold text-lg text-slate-900">Dépenses personnelles</div>
-          <p class="text-sm text-slate-500 mt-1">Le rapport que tu utilises déjà : événements, reçus, taxes, devises et kilométrage.</p>
-          <div class="mt-4 text-sm font-semibold" style="color:#2563eb">Ouvrir <i class="fa-solid fa-arrow-right ml-1 group-hover:translate-x-0.5 transition"></i></div>
+          <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-2xl text-white shadow-lg" style="background:#2563eb"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM8 8h8M8 12h8M8 16h4"/></svg></div>
+          <div class="mt-4 font-bold text-lg text-slate-900">Dépenses MD</div>
+          <p class="text-sm text-slate-500 mt-1">Gère tes dépenses, tes reçus et ton kilométrage.</p>
+          <div class="mt-4 text-sm font-semibold" style="color:#2563eb">Ouvrir →</div>
         </button>
-        <button data-mode-btn="work" class="group text-left bg-white rounded-3xl p-6 shadow-xl hover:-translate-y-0.5 transition">
-          <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-2xl text-white shadow-lg" style="background:#7c3aed"><i class="fa-solid fa-briefcase"></i></div>
-          <div class="mt-4 font-bold text-lg text-slate-900">Dépenses de travail</div>
-          <p class="text-sm text-slate-500 mt-1">Les mêmes outils, avec un numéro de projet pour chaque dépense. Données et reçus séparés.</p>
-          <div class="mt-4 text-sm font-semibold" style="color:#7c3aed">Ouvrir <i class="fa-solid fa-arrow-right ml-1 group-hover:translate-x-0.5 transition"></i></div>
-        </button>
+      <a id="combine-pdf-link" href="./fusion-pdf.html" class="block rounded-3xl p-6 text-white shadow-xl">
+        <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-2xl text-white shadow-lg" style="background:#007f88"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3h12v15H8zM4 7v15h12M11 10h6M14 7v6"/></svg></div><strong class="block mt-4 text-lg">Combiner des PDF</strong>
+        <span class="block text-sm text-slate-300 mt-1">Réorganise les pages et enregistre un seul PDF.</span><span class="block mt-4 text-sm font-semibold">Ouvrir →</span>
+      </a>
       </div>
       <div class="text-center"><button id="mode-logout" class="text-xs font-semibold text-slate-400 hover:text-white"><i class="fa-solid fa-right-from-bracket mr-1"></i>Déconnexion</button></div>
     </div>
   </div>
 </div>
 
+<dialog id="fusion-pdf-dialog" aria-labelledby="fusion-pdf-title" style="width:min(96vw,1200px);max-width:none;height:min(94dvh,920px);max-height:94dvh;padding:0;border:0;border-radius:1rem;overflow:hidden;background:#f1f5f9">
+  <div style="height:100%;display:flex;flex-direction:column">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;background:#172033;color:white;padding:.6rem 1rem">
+      <span id="fusion-pdf-title" class="font-semibold">Outil PDF · ER_AP</span>
+      <form method="dialog"><button class="btn text-sm bg-slate-700 text-white" autofocus>Retour à l’accueil</button></form>
+    </div>
+    <iframe title="Combiner des PDF" id="fusion-pdf-frame" style="flex:1;width:100%;min-height:0;border:0"></iframe>
+  </div>
+</dialog>
+<style>
+#fusion-pdf-dialog::backdrop{background:rgba(15,23,42,.75)}
+#combine-pdf-link{border:1px solid #475569;background:#1e293b}
+#combine-pdf-link:hover{background:#334155}
+#combine-pdf-link:focus-visible{outline:2px solid white;outline-offset:3px}
+#fusion-pdf-dialog form button{background:#334155;padding:.55rem .8rem;min-height:44px}
+</style>
+<script defer src="./fusion-pdf-entry.js"></script>
+
 <header id="app-header" class="hidden sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200" style="padding-top:env(safe-area-inset-top)">
   <div class="max-w-6xl mx-auto px-4 md:px-6 h-14 flex justify-between items-center gap-3">
     <div class="flex items-center gap-2.5 min-w-0">
       <div class="w-8 h-8 bg-blue-600 text-white rounded-lg flex items-center justify-center text-sm shrink-0"><i id="mode-icon" class="fa-solid fa-user"></i></div>
-      <h1 id="app-title" class="font-bold text-slate-900 truncate">Dépenses personnelles</h1>
+      <h1 id="app-title" class="font-bold text-slate-900 truncate">Dépenses MD</h1>
     </div>
     <div class="flex items-center gap-3 shrink-0">
       <span id="user-name" class="text-xs text-slate-400 hidden lg:inline"></span>
       <button type="button" id="backup-btn" class="btn text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 h-9 px-2 sm:px-3 disabled:opacity-50"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>Backup</span></button>
-      <button id="switch-btn" title="Changer de rapport" class="btn text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 h-9 px-3"><i class="fa-solid fa-right-left"></i><span class="hidden md:inline">Changer de rapport</span></button>
+      <button id="switch-btn" title="Accueil" class="btn text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 h-9 px-3"><i class="fa-solid fa-right-left"></i><span class="hidden md:inline">Accueil</span></button>
       <button id="logout-btn" title="Déconnexion" class="btn text-xs text-slate-500 hover:text-red-600 bg-slate-100 hover:bg-red-50 h-9 px-3"><i class="fa-solid fa-right-from-bracket"></i><span class="hidden md:inline">Déconnexion</span></button>
     </div>
   </div>
@@ -168,11 +169,6 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
         <legend class="sec-title mb-3"><b>1</b>Dépense</legend>
         <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
           <div class="col-span-1"><label class="lbl" for="exp-date">Date</label><input type="date" id="exp-date" required class="inp"></div>
-          <div class="work-only col-span-2 md:col-span-1">
-            <label class="lbl" for="exp-project">Numéro de projet</label>
-            <select id="exp-project" class="inp"></select>
-            <input id="exp-project-new" placeholder="Nouveau numéro de projet (ex: 25132)" autocomplete="off" class="inp hidden mt-2">
-          </div>
           <div class="col-span-1 md:col-span-1"><label class="lbl" for="exp-type">Type</label><select id="exp-type" class="inp"></select></div>
           <div class="col-span-2 md:col-span-1">
             <label class="lbl" for="exp-event"><span class="g-label">Événement</span> (nom du dossier)</label>
@@ -225,6 +221,9 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
             <button type="button" id="cam-btn" class="btn bg-blue-600 hover:bg-blue-700 text-white h-12 md:h-11 px-4 text-sm"><i class="fa-solid fa-camera"></i>Prendre une photo</button>
             <label for="exp-photo" class="btn bg-blue-50 hover:bg-blue-100 text-blue-700 h-12 md:h-11 px-4 text-sm cursor-pointer"><i class="fa-solid fa-paperclip"></i>Choisir des fichiers</label>
           </div>
+          <button id="paste-receipt" type="button" class="btn w-full bg-violet-50 text-violet-700 text-sm px-3 h-12">
+            <i class="fa-solid fa-paste"></i> Coller une capture <span class="font-normal">(Ctrl+V / ⌘V)</span>
+          </button>
           <input type="file" id="exp-camera" accept="image/*" capture="environment" class="hidden">
           <input type="file" id="exp-photo" multiple accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
           <ul id="file-name" class="hidden space-y-1 text-sm text-slate-600" aria-label="Reçus de la dépense"></ul>
@@ -253,15 +252,12 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
         <!-- Filtres version cellulaire (synchronisés avec ceux du tableau) -->
         <div class="md:hidden flex-1 min-w-[8rem]"><label class="lbl g-label">Événement</label><select data-f="event" class="inp inp-sm"></select></div>
         <div class="md:hidden flex-1 min-w-[8rem]"><label class="lbl">Type</label><select data-f="type" class="inp inp-sm"></select></div>
-        <div class="work-only md:hidden flex-1 min-w-[8rem]"><label class="lbl">Projet</label><input data-f="project" placeholder="ex: 25132" class="inp inp-sm"></div>
         <div class="md:hidden w-full"><input data-f="desc" placeholder="Rechercher une description…" class="inp inp-sm"></div>
         <button id="filter-reset" class="btn text-xs text-slate-600 bg-slate-100 hover:bg-slate-200 h-[2.1rem] px-3 max-md:h-10"><i class="fa-solid fa-filter-circle-xmark"></i>Effacer</button>
         <button id="ren-event-btn" class="hidden btn text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 h-[2.1rem] px-3 max-md:h-10"><i class="fa-solid fa-pen"></i><span id="ren-label">Renommer l'événement</span></button>
-        <button id="paid-btn" class="hidden btn text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 h-[2.1rem] px-3 max-md:h-10"></button>
-        <label class="work-only flex items-center gap-2 text-xs font-semibold text-slate-600 h-[2.1rem] max-md:h-10 cursor-pointer select-none"><input type="checkbox" id="show-paid" class="w-4 h-4 rounded accent-violet-600">Afficher les rapports payés</label>
         <button id="del-event-btn" class="hidden btn text-xs text-red-600 bg-red-50 hover:bg-red-100 h-[2.1rem] px-3 max-md:h-10"></button>
       </div>
-      <p class="hidden md:block text-[11px] text-slate-400">Clique sur un titre de colonne pour trier. Les cases sous les titres filtrent le tableau, les totaux et l'export. <span class="hide-work">Pour renommer ou supprimer un événement, choisis-le dans le filtre « Événement ».</span><span class="work-only">Pour renommer, supprimer ou marquer comme payé un numéro de rapport, choisis-le dans le filtre « Numéro de rapport ». Les rapports payés sont masqués.</span></p>
+      <p class="hidden md:block text-[11px] text-slate-400">Clique sur un titre de colonne pour trier. Les cases sous les titres filtrent le tableau, les totaux et l'export. <span>Pour renommer ou supprimer un événement, choisis-le dans le filtre « Événement ».</span></p>
     </div>
 
     <!-- Cartes (cellulaire) -->
@@ -272,7 +268,6 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
       <thead class="sticky-h">
         <tr class="text-slate-500 text-[11px] uppercase tracking-wide">
           <th class="bg-slate-50 px-3 pt-3 pb-1 cursor-pointer select-none" data-sort="date">Date<span class="ind"></span></th>
-          <th class="work-only bg-slate-50 px-3 pt-3 pb-1 cursor-pointer select-none" data-sort="project">Projet<span class="ind"></span></th>
           <th class="bg-slate-50 px-3 pt-3 pb-1 cursor-pointer select-none whitespace-nowrap" data-sort="event"><span class="g-label">Événement</span><span class="ind"></span></th>
           <th class="bg-slate-50 px-3 pt-3 pb-1 cursor-pointer select-none" data-sort="desc">Description<span class="ind"></span></th>
           <th class="bg-slate-50 px-3 pt-3 pb-1 cursor-pointer select-none" data-sort="type">Type<span class="ind"></span></th>
@@ -284,7 +279,6 @@ body[data-mode="work"] #kpi-total-card{background-image:linear-gradient(to botto
         </tr>
         <tr>
           <th class="bg-slate-50 px-2 pb-2 border-b border-slate-200"><input data-f="date" placeholder="2026-11" class="inp inp-sm"></th>
-          <th class="work-only bg-slate-50 px-2 pb-2 border-b border-slate-200"><input data-f="project" placeholder="Filtrer" class="inp inp-sm w-24"></th>
           <th class="bg-slate-50 px-2 pb-2 border-b border-slate-200"><select data-f="event" class="inp inp-sm"></select></th>
           <th class="bg-slate-50 px-2 pb-2 border-b border-slate-200"><input data-f="desc" placeholder="Filtrer" class="inp inp-sm"></th>
           <th class="bg-slate-50 px-2 pb-2 border-b border-slate-200"><select data-f="type" class="inp inp-sm"></select></th>
@@ -343,7 +337,7 @@ const todayStr = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.g
 const cleanName = n => n.replace(/[\\\/:*?"<>|#%~]/g, "-").replace(/\s+/g, " ").trim();
 const folderName = n => cleanName(n).replace(/[. ]+$/, "").slice(0, 80) || "Sans nom";
 // Nom du fichier : Date_Type de dépense_Description
-// Nom du fichier : personnel = Date_Type_Description ; travail = Date_Description
+// Nom du fichier : Date_Type_Description
 const buildFileName = r => cleanName(CFG().fileParts.map(k => r[k]).filter(Boolean).join("_")).slice(0, 100) + ".pdf";
 
 let expenses = [], events = [], etag = null, editingId = null, viewerUrl = null;
@@ -352,16 +346,12 @@ let cf = {}, sort = { key: "date", dir: -1 };
 
 const EXTRA_TYPES = ["Avion", "Train", "Épicerie", "Inscription", "Adhésion, permis et cotisations", "Frais de bureau"];
 
-// ---------- Deux rapports : personnel et travail (données et reçus séparés) ----------
+// ---------- Dépenses MD — conserver les chemins existants ----------
 const MODES = {
-  personal: { receipts: "Reçus personnels", title: "Dépenses personnelles", icon: "fa-user", root: "", file: "depenses.json", hash: "perso", xls: "Rapport_Depenses", theme: "#0f172a",
+  personal: { receipts: "Reçus personnels", title: "Dépenses MD", icon: "fa-user", root: "", file: "depenses.json", hash: "perso", xls: "Rapport_Depenses_MD", theme: "#0f172a",
     types: ["Restaurant", "Hôtel", "Stationnement", "Taxi", "Essence", "Location auto", "Kilométrage", ...EXTRA_TYPES, "Autre"],
-    kmRate: 0.73, tipTypes: null, fileParts: ["date", "type", "desc"], paidFeature: false,
+    kmRate: 0.73, tipTypes: null, fileParts: ["date", "type", "desc"],
     g: { label: "Événement", un: "un événement", le: "l'événement", Le: "L'événement", sel: "Choisir un événement…", nouveau: "➕ Nouvel événement…", ph: "Nom du nouvel événement", done: "Événement", nom: "le nom du nouvel événement" } },
-  work: { receipts: "Reçus de travail", title: "Dépenses de travail", icon: "fa-briefcase", root: "Travail", file: "Travail/depenses-travail.json", hash: "travail", xls: "Rapport_Depenses_Travail", theme: "#3b0764",
-    types: ["Déplacement (avion / train)", "Hébergement", "Location voiture", "Métro / autobus", "Parcomètre", "Stationnement", "Taxi", "Repas", "Kilométrage", ...EXTRA_TYPES, "Autre"],
-    kmRate: 0.72, tipTypes: ["Taxi", "Repas"], fileParts: ["date", "desc"], paidFeature: true,
-    g: { label: "Numéro de rapport", un: "un numéro de rapport", le: "le numéro de rapport", Le: "Le numéro de rapport", sel: "Choisir un numéro de rapport…", nouveau: "➕ Nouveau numéro de rapport…", ph: "Nouveau numéro de rapport", done: "Numéro de rapport", nom: "le nouveau numéro de rapport" } }
 };
 let mode = "personal", projects = [], kmRates = {}, paid = Object.create(null); // paid : { "numéro de rapport": "date où il a été marqué payé" }
 const CFG = () => MODES[mode];
@@ -400,6 +390,7 @@ function showModeScreen() {
 async function chooseMode(m) {
   if (mutationPending || loadingData) return;
   dataReady = false;
+  if (m !== "personal") return showModeScreen();
   mode = m; const c = CFG();
   document.body.dataset.mode = m;
   document.title = c.title;
@@ -407,7 +398,7 @@ async function chooseMode(m) {
   $("app-title").textContent = c.title; $("mode-icon").className = "fa-solid " + c.icon;
   document.querySelectorAll(".g-label").forEach(el => el.textContent = c.g.label);
   $("ren-label").textContent = "Renommer " + c.g.le; $("exp-event-new").placeholder = c.g.ph;
-  paid = Object.create(null); $("show-paid").checked = false;
+  paid = Object.create(null);
   history.replaceState(null, "", "#" + c.hash); // le lien peut être mis en favori
   // Remise à zéro complète : aucune donnée d'un rapport ne passe dans l'autre
   expenses = []; events = []; projects = []; kmRates = {}; etag = null; cf = {};
@@ -525,9 +516,9 @@ async function fetchReceipt(id) {
 }
 async function refresh() {
   loadingData = true; dataReady = false;
-  const msg = (t, c) => { const h = `<div class="py-12 text-center text-sm ${c}">${t}</div>`; $("expenses-table-body").innerHTML = `<tr><td colspan="11">${h}</td></tr>`; $("expenses-cards").innerHTML = h; };
+  const msg = (t, c) => { const h = `<div class="py-12 text-center text-sm ${c}">${t}</div>`; $("expenses-table-body").innerHTML = `<tr><td colspan="10">${h}</td></tr>`; $("expenses-cards").innerHTML = h; };
   msg(`<i class="fa-solid fa-spinner fa-spin mr-2"></i>Chargement…`, "text-slate-400");
-  try { await loadData(); buildEventSelect(); buildProjectSelect(); rebuildFilters(); render(); dataReady = true; if ($("exp-type").value === KM) applyModes(); }
+  try { await loadData(); buildEventSelect(); rebuildFilters(); render(); dataReady = true; if ($("exp-type").value === KM) applyModes(); }
   catch (e) { msg("Impossible de charger les dépenses : " + esc(e.message), "text-red-500"); }
   finally { loadingData = false; }
 }
@@ -544,16 +535,6 @@ function buildEventSelect(selected = "") {
 }
 $("exp-event").addEventListener("change", toggleNew);
 
-// ---------- Numéros de projet (rapport de travail) ----------
-const allProjects = () => [...new Set([...projects, ...expenses.map(e => e.project).filter(Boolean)])].sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
-function toggleNewProject() { const n = $("exp-project").value === "__new__"; $("exp-project-new").classList.toggle("hidden", !n); if (n) $("exp-project-new").focus(); }
-function buildProjectSelect(selected = "") {
-  const list = allProjects();
-  $("exp-project").innerHTML = `<option value="">Choisir un numéro de projet…</option>` + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + `<option value="__new__">➕ Nouveau numéro de projet…</option>`;
-  $("exp-project").value = list.includes(selected) ? selected : "";
-  $("exp-project-new").value = ""; toggleNewProject();
-}
-$("exp-project").addEventListener("change", toggleNewProject);
 function buildTypeSelect(sel = "") {
   const T = CFG().types;
   $("exp-type").innerHTML = T.map(t => `<option>${esc(t)}</option>`).join("");
@@ -688,7 +669,7 @@ function applyModes() {
   $("payment-wrap").classList.toggle("hidden", km);
   $("usd-wrap").classList.toggle("hidden", !fx);
   $("rate-wrap").classList.toggle("hidden", !cashFx);
-  // Devise étrangère ou kilométrage : pas de pourboire ni de taxes. Rapport de travail : pourboire seulement pour Taxi et Repas
+  // Devise étrangère ou kilométrage : pas de pourboire ni de taxes.
   const tipOk = tipAllowed();
   $("tip-wrap").classList.toggle("hidden", !tipOk);
   if (!tipOk) $("exp-tip").value = "";
@@ -811,14 +792,68 @@ function renderReceiptList() {
   );
   list.classList.toggle("hidden", !list.childElementCount);
   clearReceiptPreview();
-  const image = pendingReceipts.find(({file}) => isImageFile(file) && !isPdfFile(file));
+  const image = (mode === "personal" ? [...pendingReceipts].reverse() : pendingReceipts).find(({file}) => isImageFile(file) && !isPdfFile(file));
   if (image) {
     previewUrl = URL.createObjectURL(image.file);
     $("receipt-preview").src = previewUrl;
     $("receipt-preview").classList.remove("hidden");
   }
 }
+let captureNumber = 0, receiptGeneration = 0;
+const pasteButton = $("paste-receipt");
+function personalFormVisible() {
+  return mode === "personal" && $("mode-screen").classList.contains("hidden") &&
+    !$("app-content").classList.contains("hidden") && pasteButton.getClientRects().length > 0 &&
+    !document.querySelector("dialog[open]");
+}
+function addCaptures(images) {
+  if (!personalFormVisible()) return;
+  if (mutationPending || loadingData) return toast("Opération en cours. Recolle la capture ensuite.");
+  if (!images.length) return toast("Aucune image copiée. Copie une capture puis réessaie.");
+  for (const blob of images) {
+    const extension = blob.type.split("/")[1].split("+")[0].replace(/[^a-z0-9]/gi,"") || "png";
+    const file = new File([blob], "Capture-" + (++captureNumber) + "." + extension, {type:blob.type});
+    pendingReceipts.push({file, uploadId:crypto.randomUUID()});
+  }
+  renderReceiptList();
+  toast(images.length === 1 ? "Capture ajoutée au reçu" : images.length + " captures ajoutées");
+}
+document.addEventListener("paste", event => {
+  if (event.defaultPrevented || !personalFormVisible() || !event.clipboardData) return;
+  const data = event.clipboardData;
+  if (event.target.closest?.("input,textarea,[contenteditable]") && data.getData("text/plain")) return;
+  const images = Array.from(data.files || []).filter(file => file.type.startsWith("image/"));
+  if (!images.length) {
+    for (const item of Array.from(data.items || [])) {
+      if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+      const file = item.getAsFile();
+      if (file) images.push(file);
+    }
+  }
+  if (!images.length) return;
+  event.preventDefault();
+  addCaptures(images);
+});
+pasteButton.addEventListener("click", async () => {
+  if (!personalFormVisible() || mutationPending || loadingData) return;
+  const generation = receiptGeneration;
+  pasteButton.disabled = true;
+  try {
+    const items = await navigator.clipboard.read();
+    const images = [];
+    for (const item of items) {
+      const type = item.types.find(t => t === "image/png") || item.types.find(t => t.startsWith("image/"));
+      if (type) images.push(await item.getType(type));
+    }
+    if (generation === receiptGeneration) addCaptures(images);
+  } catch {
+    if (generation === receiptGeneration && personalFormVisible())
+      toast("Collage indisponible. Essaie Ctrl+V, ⌘V ou Choisir des fichiers.");
+  } finally { pasteButton.disabled = false; }
+});
 function resetReceiptSelection() {
+  receiptGeneration++;
+  captureNumber = 0;
   pendingReceipts = [];
   removedReceiptIds.clear();
   draftExpenseId = null;
@@ -893,11 +928,11 @@ async function prepareReceipt(file) {
 }
 
 // ---------- Formulaire ----------
-function resetForm(keepEvent = "", keepProject = "") {
+function resetForm(keepEvent = "") {
   invalidateRateLookup();
   previousTaxMode = null;
   manualTps = null;
-  editingId = null; $("expense-form").reset(); buildProjectSelect(keepProject); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
+  editingId = null; $("expense-form").reset(); rateInfo = null; rateTried = ""; $("rate-status").textContent = ""; $("exp-date").value = todayStr(); buildEventSelect(keepEvent); buildTypeSelect();
   resetReceiptSelection(); $("form-title").textContent = "Ajouter une dépense";
   $("submit-btn").textContent = "Enregistrer la dépense"; $("photo-hint").textContent = "";
   applyModes();
@@ -910,7 +945,7 @@ function startEdit(id) {
   const e = expenses.find(x => x.id === id); if (!e) return;
   invalidateRateLookup();
   editingId = id; buildEventSelect(e.event); buildTypeSelect(e.type);
-  $("exp-date").value = e.date || ""; $("exp-desc").value = e.desc || ""; buildProjectSelect(e.project || "");
+  $("exp-date").value = e.date || ""; $("exp-desc").value = e.desc || "";
   $("exp-currency").value = ["USD", "EUR"].includes(e.currency) ? e.currency : "CAD"; $("exp-payment").value = Object.hasOwn(PAYMENT_LABEL, e.payment) ? e.payment : "card";
   $("exp-usd").value = e.fxAmount ? e.fxAmount.toFixed(2) : ""; $("exp-km").value = e.km || "";
   $("exp-rate").value = e.fxRate ? e.fxRate.toFixed(4) : ""; rateInfo = e.fxRate ? { rate: e.fxRate, date: e.fxRateDate, source: e.fxRateSource } : null;
@@ -976,13 +1011,6 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   if (!$("exp-date").value) return alert("Entre la date de la dépense.");
   if (!evName) return alert(`Choisis ${CFG().g.un} ou crée-en un nouveau.`);
   if (paid[evName] && (!editingId || expenses.find(x => x.id === editingId)?.event !== evName)) return alert(`${CFG().g.Le} « ${evName} » est marqué payé. Choisis-en un autre.`);
-  let project = mode === "work" ? $("exp-project").value : "";
-  if (project === "__new__") {
-    const typed = $("exp-project-new").value.trim();
-    if (!typed) return alert("Entre le nouveau numéro de projet.");
-    project = allProjects().find(n => n.toLowerCase() === typed.toLowerCase()) || typed; // évite les doublons
-  }
-  if (mode === "work" && !project) return alert("Entre le numéro de projet.");
   const isKm = $("exp-type").value === KM, cur = isKm ? "CAD" : $("exp-currency").value, isFx = cur !== "CAD";
   const pay = isKm ? "card" : $("exp-payment").value, isCashFx = isFx && pay === "cash";
   const {taxMode, basis, amount, invoice, tpsOverride, otherTaxValue, otherTaxUnit} = readInvoice();
@@ -1008,7 +1036,7 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
   btn.disabled = true; cancel.disabled = true; btn.textContent = "Enregistrement en cours…";
   const taxEntry = { basis, amount, tpsOverride, otherTaxValue, otherTaxUnit };
   const rec = {
-    id: existing?.id || (draftExpenseId ??= crypto.randomUUID()), date: $("exp-date").value, event: evName, ...(mode === "work" ? { project } : {}), type: $("exp-type").value, desc: $("exp-desc").value.trim(),
+    id: existing?.id || (draftExpenseId ??= crypto.randomUUID()), date: $("exp-date").value, event: evName, type: $("exp-type").value, desc: $("exp-desc").value.trim(),
     taxMode, taxEntry, invoice, appliedPercent: percent, ...appliedAmounts(invoice, percent),
     note: $("exp-note").value.trim(),
     currency: cur, payment: pay, fxAmount: isFx ? (decimalValue("exp-usd") ?? 0) : 0, usd: cur === "USD" ? (decimalValue("exp-usd") ?? 0) : 0,
@@ -1041,11 +1069,10 @@ $("expense-form").addEventListener("submit", withMutation(async () => {
       Object.assign(rec, { photoId, photoUrl, photoName, isPdf });
     }
     if (!events.includes(evName)) events.push(evName);
-    if (project && !projects.includes(project)) projects.push(project);
     expenses = existing ? expenses.map(x => x.id === rec.id ? rec : x) : [rec, ...expenses];
     await saveData();
     await Promise.all([...removedReceiptIds].map(deleteReceipt));
-    const wasEdit = !!existing; resetForm(evName, project); rebuildFilters(); render();
+    const wasEdit = !!existing; resetForm(evName); rebuildFilters(); render();
     toast(wasEdit ? "Modification enregistrée" : "Dépense enregistrée");
   } catch (e) {
     expenses = backup; events = backupEvents; projects = backupProjects;
@@ -1064,7 +1091,7 @@ function fillSelect(sel, vals, all, suffix = () => "") {
 }
 function rebuildFilters() {
   const types = [...new Set(expenses.map(e => e.type).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
-  const evs = allEvents().filter(n => !paid[n] || $("show-paid").checked);
+  const evs = allEvents();
   document.querySelectorAll('select[data-f="event"]').forEach(sel => fillSelect(sel, evs, "Tous", n => paid[n] ? " (payé)" : ""));
   document.querySelectorAll('select[data-f="type"]').forEach(sel => fillSelect(sel, types, "Tous"));
 }
@@ -1088,8 +1115,6 @@ function getFiltered() {
   if (cf.date) d = d.filter(e => (e.date || "").includes(cf.date));
   if (cf.desc) { const q = cf.desc.toLowerCase(); d = d.filter(e => ((e.desc || "") + " " + (e.note || "")).toLowerCase().includes(q)); }
   if (cf.event) d = d.filter(e => e.event === cf.event);
-  else if (CFG().paidFeature && !$("show-paid").checked) d = d.filter(e => !paid[e.event]); // rapports payés masqués
-  if (cf.project) d = d.filter(e => (e.project || "").toLowerCase().includes(cf.project.toLowerCase()));
   if (cf.type) d = d.filter(e => e.type === cf.type);
   NUMERIC.forEach(k => { if (cf[k]) d = d.filter(e => (e[k] || 0).toFixed(2).includes(cf[k].replace(",", "."))); });
   const k = sort.key;
@@ -1112,7 +1137,6 @@ function render() {
   const empty = `<div class="py-12 text-center text-slate-400 text-sm"><i class="fa-regular fa-folder-open text-2xl mb-2 block"></i>Aucune dépense pour cette sélection</div>`;
   tb.innerHTML = data.length ? data.map(e => `<tr class="hover:bg-blue-50/40 even:bg-slate-50/50 align-top">
     <td class="px-3 py-3 whitespace-nowrap text-slate-600 tabular-nums">${esc(e.date)}</td>
-    <td class="work-only px-3 py-3 font-semibold text-violet-700 whitespace-nowrap tabular-nums">${esc(e.project || "-")}</td>
     <td class="px-3 py-3 font-medium text-slate-900">${esc(e.event || "-")}${paidChip(e)}</td>
     <td class="px-3 py-3 text-slate-700 max-w-[16rem]">${esc(e.desc || "")}${e.km ? `<div class="text-xs text-teal-700 mt-0.5">${kmLine(e)}</div>` : ""}${e.note ? `<div class="text-xs text-slate-400 mt-0.5 italic">${esc(e.note)}</div>` : ""}</td>
     <td class="px-3 py-3"><span class="chip ${typeColor(e.type)}">${typeIcon(e.type)}${esc(e.type || "-")}</span></td>
@@ -1122,7 +1146,7 @@ function render() {
     <td class="px-3 py-3 whitespace-nowrap text-right text-slate-600 tabular-nums">${taxModeFor(e) === "qc" ? fmt(e.tvq) : ""}</td>
     <td class="px-3 py-3 text-center">${receiptsFor(e).length ? `<button data-view="${esc(e.id)}" title="Voir les reçus" aria-label="Voir les reçus" class="btn w-8 h-8 bg-blue-50 text-blue-600 hover:bg-blue-100"><i class="fa-solid ${receiptIcon(e)}"></i></button>` : `<span class="text-slate-300">-</span>`}</td>
     <td class="px-3 py-3 whitespace-nowrap text-right"><button data-edit="${esc(e.id)}" class="btn w-8 h-8 text-slate-500 hover:text-blue-600 hover:bg-blue-50" title="Modifier"><i class="fa-solid fa-pen"></i></button><button data-del="${esc(e.id)}" class="btn w-8 h-8 text-slate-400 hover:text-red-600 hover:bg-red-50" title="Supprimer"><i class="fa-solid fa-trash"></i></button></td></tr>`).join("")
-    : `<tr><td colspan="11">${empty}</td></tr>`;
+    : `<tr><td colspan="10">${empty}</td></tr>`;
   cards.innerHTML = data.length ? data.map(e => `<div class="px-4 py-3.5 flex gap-3">
     <div class="ticon ${typeColor(e.type)}">${typeIcon(e.type)}</div>
     <div class="flex-1 min-w-0">
@@ -1131,7 +1155,7 @@ function render() {
         <div class="font-bold text-slate-900 tabular-nums whitespace-nowrap">${fmt(e.total)}${allocationLine(e)}${otherTaxLine(e)}</div>
       </div>
       <div class="flex justify-between gap-2 text-xs text-slate-500 mt-0.5">
-        <div class="truncate">${mode === "work" && e.project ? `<span class="font-semibold text-violet-700">${esc(e.project)}</span> · ` : ""}${esc(fmtDate(e.date))} · ${esc(e.event || "-")}${paid[e.event] ? " · payé" : ""}</div>
+        <div class="truncate">${esc(fmtDate(e.date))} · ${esc(e.event || "-")}${paid[e.event] ? " · payé" : ""}</div>
         ${e.currency !== "CAD" ? `<div class="whitespace-nowrap">${esc(fmtFx(e.fxAmount, e.currency))}</div>` : taxModeFor(e) !== "none" ? `<div class="whitespace-nowrap tabular-nums">TPS ${fmt(e.tps)}${taxModeFor(e) === "qc" ? ` · TVQ ${fmt(e.tvq)}` : ""}</div>` : ""}
       </div>
       ${e.km ? `<div class="text-xs text-teal-700 mt-1">${kmLine(e)}</div>` : ""}
@@ -1152,9 +1176,6 @@ function render() {
   $("nav-count").textContent = data.length; $("nav-count").classList.toggle("hidden", !data.length);
   const del = $("del-event-btn"); del.classList.toggle("hidden", !cf.event); $("ren-event-btn").classList.toggle("hidden", !cf.event);
   if (cf.event) del.innerHTML = `<i class="fa-solid fa-trash"></i>Supprimer « ${esc(cf.event)} »`;
-  const pb = $("paid-btn"), canPay = CFG().paidFeature && cf.event;
-  pb.classList.toggle("hidden", !canPay);
-  if (canPay) pb.innerHTML = paid[cf.event] ? `<i class="fa-solid fa-rotate-left"></i>Remettre « ${esc(cf.event)} » non payé` : `<i class="fa-solid fa-circle-check"></i>Marquer « ${esc(cf.event)} » payé`;
 }
 async function onListClick(ev) {
   const ed = ev.target.closest("[data-edit]"), del = ev.target.closest("[data-del]"), vw = ev.target.closest("[data-view]");
@@ -1219,20 +1240,6 @@ $("del-event-btn").addEventListener("click", withMutation(async () => {
   cf.event = ""; setFilterUI("event", ""); buildEventSelect(); rebuildFilters(); render(); toast(g.done + " supprimé");
 }));
 
-// ---------- Rapport payé (travail) : masqué de la liste une fois payé ----------
-$("paid-btn").addEventListener("click", withMutation(async () => {
-  const name = cf.event; if (!name) return;
-  const wasPaid = !!paid[name], backupPaid = Object.assign(Object.create(null), paid);
-  if (!wasPaid && !confirm(`Marquer le rapport « ${name} » comme payé?\n\nIl sera masqué de la liste, des totaux et du choix de rapport dans le formulaire. Tu pourras le revoir avec « Afficher les rapports payés ».`)) return;
-  try {
-    if (wasPaid) delete paid[name]; else paid[name] = todayStr();
-    await saveData();
-  } catch (e) { paid = backupPaid; return handleConflict(e); }
-  if (!wasPaid && !$("show-paid").checked) { cf.event = ""; setFilterUI("event", ""); }
-  buildEventSelect(); rebuildFilters(); render();
-  toast(wasPaid ? `« ${name} » remis non payé` : `« ${name} » marqué payé`);
-}));
-$("show-paid").addEventListener("change", () => { rebuildFilters(); render(); });
 
 // ---------- Visionneuse de reçu ----------
 let viewerReceipts = [], viewerRequest = 0;
@@ -1297,7 +1304,7 @@ async function writeExpenseSheet(wb, sheetName, reportMode, data, paidReports,
   const ws = wb.addWorksheet(sheetName), money = '#,##0.00 "$"';
   const receiptCount = data.reduce((max, e) => Math.max(max, receiptsFor(e).length), 1);
   ws.columns = [
-    { header: "Date", key: "date", width: 12 }, ...(reportMode === "work" ? [{ header: "No de projet", key: "project", width: 13 }] : []), { header: MODES[reportMode].g.label, key: "event", width: 26 }, ...(MODES[reportMode].paidFeature ? [{ header: "Payé", key: "paid", width: 11 }] : []), { header: "Type de dépense", key: "type", width: 18 },
+    { header: "Date", key: "date", width: 12 }, { header: MODES[reportMode].g.label, key: "event", width: 26 }, { header: "Type de dépense", key: "type", width: 18 },
     { header: "Description", key: "desc", width: 24 }, { header: "Explication", key: "note", width: 36 },
     { header: "Km", key: "km", width: 9 }, { header: "Paiement", key: "payment", width: 13 }, { header: "Devise", key: "currency", width: 8 },
     { header: "Montant en devise", key: "fxAmount", width: 16 }, { header: "Taux de change", key: "fxRate", width: 14 },
@@ -1352,15 +1359,14 @@ $("export-btn").addEventListener("click", async () => {
   btn.disabled = true;
   try {
     const wb = new ExcelJS.Workbook();
-    const failed = await writeExpenseSheet(wb, "Dépenses", reportMode, data, paid, {
+    const failed = await writeExpenseSheet(wb, "Dépenses MD", reportMode, data, paid, {
       progress: (done, count) => { label.textContent = `Préparation… ${done}/${count}`; }
     });
     const buf = await wb.xlsx.writeBuffer();
     const per = $("filter-period").value, m = per === "month" ? $("filter-month").value : per === "ytd" ? todayStr().slice(0, 4) : "", p = cf.event;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-    const proj = mode === "work" && cf.project ? "_Projet-" + folderName(cf.project) : "";
-    a.download = `${CFG().xls}${proj}${p ? "_" + folderName(p) : ""}${m ? "_" + m : ""}.xlsx`; a.click(); URL.revokeObjectURL(a.href);
+    a.download = `${CFG().xls}${p ? "_" + folderName(p) : ""}${m ? "_" + m : ""}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     if (failed) alert(failed + " reçu(s) n'ont pas pu être ajoutés au fichier.");
   } catch (err) { alert("Erreur pendant l'export : " + err.message); }
   finally { btn.disabled = false; label.textContent = orig; }
@@ -1417,7 +1423,7 @@ async function putBackupFile(folderId, name, body) {
   }
 }
 async function buildAccountBackup(prefix, date, progress) {
-  const reports = await Promise.all(["personal", "work"].map(readBackupReport));
+  const reports = await Promise.all(["personal"].map(readBackupReport));
   if (reports.every(report => !report.meta)) throw new Error("Aucun rapport OneDrive trouvé.");
   const zip = new JSZip();
   const wb = new ExcelJS.Workbook();
@@ -1430,7 +1436,7 @@ async function buildAccountBackup(prefix, date, progress) {
   };
   for (const report of reports) {
     const { reportMode, raw, data } = report;
-    const sheet = reportMode === "personal" ? "Personnel" : "Travail";
+    const sheet = "Dépenses MD";
     if (raw) {
       const path = "donnees/" + MODES[reportMode].file;
       manifest.dataFiles[sheet] = path;
@@ -1473,7 +1479,7 @@ async function buildAccountBackup(prefix, date, progress) {
   ];
 }
 $("backup-btn").addEventListener("click", withMutation(async () => {
-  if (!confirm("Créer une sauvegarde complète dans OneDrive ? Les rapports Personnel et Travail, les rapports payés et leurs reçus seront copiés.")) return;
+  if (!confirm("Créer une sauvegarde de Dépenses MD dans OneDrive ? Seuls les frais et reçus de Dépenses MD seront copiés.")) return;
   const button = $("backup-btn"), label = button.querySelector("span");
   button.disabled = true;
   const progress = message => { label.textContent = message; };

@@ -1,0 +1,17 @@
+{
+  "pdf-lib.min.js": {
+    "version": "1.17.1",
+    "license": "pdf-lib.LICENSE.md",
+    "sha256": "0f9a5cad07941f0826586c94e089d89b918c46e5c17cf2d5a3c6f666e3bc694f"
+  },
+  "pdf.min.mjs": {
+    "version": "6.5.438",
+    "license": "pdfjs.LICENSE",
+    "sha256": "522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42"
+  },
+  "pdf.worker.min.mjs": {
+    "version": "6.5.438",
+    "license": "pdfjs.LICENSE",
+    "sha256": "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31"
+  }
+}

@@ -1,0 +1,204 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Personnel · Essai du collage</title>
+<style>
+body{font:16px/1.5 system-ui;background:#eff3f8;color:#19283d;margin:5vw auto;padding:14px;max-width:660px}
+main{padding:24px;background:white;border-radius:16px}
+.hidden{display:none!important}button,label{display:inline-block;cursor:pointer;font:inherit;border:1px solid #bbcade;padding:10px;border-radius:8px;background:#f1f7ff;color:#1656a2;margin:6px 0}
+#paste-receipt{display:block;background:#6022ab;color:white;width:100%}
+#receipt-preview{max-height:280px;max-width:100%}li{display:flex;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
+ul{padding:0}#toast{color:#4e2088}
+</style>
+<body><main id="app-content"><div id="mode-screen" class="hidden"></div><strong>ER_AP · DÉPENSES MD</strong>
+<h1>Coller une facture</h1><p>Essai local avec une capture fictive. Aucune dépense ne sera enregistrée.</p>
+          <span class="lbl">Photo ou PDF du reçu <span class="font-normal text-slate-400">(converti en PDF au besoin, 4 Mo max)</span> <span id="photo-hint" class="font-normal text-slate-400"></span></span>
+          <div class="grid grid-cols-2 md:flex gap-2">
+            <button type="button" id="cam-btn" class="btn bg-blue-600 hover:bg-blue-700 text-white h-12 md:h-11 px-4 text-sm"><i class="fa-solid fa-camera"></i>Prendre une photo</button>
+            <label for="exp-photo" class="btn bg-blue-50 hover:bg-blue-100 text-blue-700 h-12 md:h-11 px-4 text-sm cursor-pointer"><i class="fa-solid fa-paperclip"></i>Choisir des fichiers</label>
+          </div>
+          <button id="paste-receipt" type="button" class="btn w-full bg-violet-50 text-violet-700 text-sm px-3 h-12">
+            <i class="fa-solid fa-paste"></i> Coller une capture <span class="font-normal">(Ctrl+V / ⌘V)</span>
+          </button>
+          <input type="file" id="exp-camera" accept="image/*" capture="environment" class="hidden">
+          <input type="file" id="exp-photo" multiple accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
+          <ul id="file-name" class="hidden space-y-1 text-sm text-slate-600" aria-label="Reçus de la dépense"></ul>
+          <img id="receipt-preview" alt="Aperçu du reçu" class="hidden max-h-48 rounded-xl border border-slate-200 p-1 bg-white">
+
+<p id="toast" role="status"></p><button id="pdf">Télécharger le premier reçu en PDF</button></main>
+<script src="../vendor/jspdf-4.2.1.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), toast=m=>$('toast').textContent=m;
+const mode='personal', mutationPending=false, loadingData=false, expenses=[], editingId=null, receiptsFor=()=>[];
+const MAX_RECEIPT_BYTES = 4 * 1024 * 1024;
+const isPdfFile = file => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+const isImageFile = file => file.type.startsWith("image/") ||
+  (!file.type && /\.(?:avif|bmp|gif|hei[cf]|jpe?g|png|webp)$/i.test(file.name));
+let pendingReceipts = [], removedReceiptIds = new Set(), draftExpenseId = null;
+function renderReceiptList() {
+  const list = $("file-name");
+  const expense = expenses.find(e => e.id === editingId);
+  const saved = receiptsFor(expense).filter(receipt => !removedReceiptIds.has(receipt.photoId));
+  const makeRow = (name, remove) => {
+    const row = document.createElement("li");
+    row.className = "flex items-center justify-between gap-2 py-1";
+    const title = document.createElement("span");
+    title.className = "min-w-0 break-all";
+    title.textContent = name;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn px-2 py-1 bg-slate-100 hover:bg-slate-200";
+    button.textContent = "Retirer";
+    button.setAttribute("aria-label", "Retirer " + name);
+    button.addEventListener("click", () => {
+      if (mutationPending) return;
+      remove();
+      renderReceiptList();
+    });
+    row.append(title, button);
+    return row;
+  };
+  list.replaceChildren(
+    ...saved.map(receipt => makeRow(receiptLabel(receipt), () => removedReceiptIds.add(receipt.photoId))),
+    ...pendingReceipts.map(entry => makeRow(entry.file.name, () => {
+      pendingReceipts = pendingReceipts.filter(item => item !== entry);
+    }))
+  );
+  list.classList.toggle("hidden", !list.childElementCount);
+  clearReceiptPreview();
+  const image = (mode === "personal" ? [...pendingReceipts].reverse() : pendingReceipts).find(({file}) => isImageFile(file) && !isPdfFile(file));
+  if (image) {
+    previewUrl = URL.createObjectURL(image.file);
+    $("receipt-preview").src = previewUrl;
+    $("receipt-preview").classList.remove("hidden");
+  }
+}
+let captureNumber = 0, receiptGeneration = 0;
+const pasteButton = $("paste-receipt");
+function personalFormVisible() {
+  return mode === "personal" && $("mode-screen").classList.contains("hidden") &&
+    !$("app-content").classList.contains("hidden") && pasteButton.getClientRects().length > 0 &&
+    !document.querySelector("dialog[open]");
+}
+function addCaptures(images) {
+  if (!personalFormVisible()) return;
+  if (mutationPending || loadingData) return toast("Opération en cours. Recolle la capture ensuite.");
+  if (!images.length) return toast("Aucune image copiée. Copie une capture puis réessaie.");
+  for (const blob of images) {
+    const extension = blob.type.split("/")[1].split("+")[0].replace(/[^a-z0-9]/gi,"") || "png";
+    const file = new File([blob], "Capture-" + (++captureNumber) + "." + extension, {type:blob.type});
+    pendingReceipts.push({file, uploadId:crypto.randomUUID()});
+  }
+  renderReceiptList();
+  toast(images.length === 1 ? "Capture ajoutée au reçu" : images.length + " captures ajoutées");
+}
+document.addEventListener("paste", event => {
+  if (event.defaultPrevented || !personalFormVisible() || !event.clipboardData) return;
+  const data = event.clipboardData;
+  if (event.target.closest?.("input,textarea,[contenteditable]") && data.getData("text/plain")) return;
+  const images = Array.from(data.files).filter(file => file.type.startsWith("image/"));
+  if (!images.length) return;
+  event.preventDefault();
+  addCaptures(images);
+});
+pasteButton.addEventListener("click", async () => {
+  if (!personalFormVisible() || mutationPending || loadingData) return;
+  const generation = receiptGeneration;
+  pasteButton.disabled = true;
+  try {
+    const items = await navigator.clipboard.read();
+    const images = [];
+    for (const item of items) {
+      const type = item.types.find(t => t === "image/png") || item.types.find(t => t.startsWith("image/"));
+      if (type) images.push(await item.getType(type));
+    }
+    if (generation === receiptGeneration) addCaptures(images);
+  } catch {
+    if (generation === receiptGeneration && personalFormVisible())
+      toast("Collage indisponible. Essaie Ctrl+V, ⌘V ou Choisir des fichiers.");
+  } finally { pasteButton.disabled = false; }
+});
+function resetReceiptSelection() {
+  receiptGeneration++;
+  captureNumber = 0;
+  pendingReceipts = [];
+  removedReceiptIds.clear();
+  draftExpenseId = null;
+  $("exp-photo").value = "";
+  $("exp-camera").value = "";
+  renderReceiptList();
+}
+$("cam-btn").addEventListener("click", () => { if (!mutationPending) $("exp-camera").click(); });
+for (const id of ["exp-camera", "exp-photo"]) {
+  $(id).addEventListener("change", event => {
+    if (!mutationPending) {
+      for (const file of event.target.files) {
+        pendingReceipts.push({ file, uploadId: crypto.randomUUID() });
+      }
+      renderReceiptList();
+    }
+    event.target.value = "";
+  });
+}
+let previewUrl = null;
+function clearReceiptPreview() {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  const preview = $("receipt-preview");
+  preview.removeAttribute("src");
+  preview.classList.add("hidden");
+}
+async function prepareReceipt(file) {
+  if (isPdfFile(file)) {
+    if (file.size > MAX_RECEIPT_BYTES) throw new Error("Ce PDF dépasse 4 Mo.");
+    if (await file.slice(0, 5).text() !== "%PDF-") throw new Error("Ce fichier n’est pas un PDF valide.");
+    return file.type === "application/pdf" ? file : new Blob([file], { type: "application/pdf" });
+  }
+  if (!isImageFile(file)) throw new Error("Choisis une image ou un fichier PDF.");
+  if (!window.jspdf?.jsPDF) throw new Error("La conversion en PDF est indisponible. Recharge la page.");
+
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    try { await img.decode(); }
+    catch (_) { throw new Error("Cette image est illisible sur cet appareil. Essaie une photo JPEG ou PNG."); }
+
+    const scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("La conversion de l’image en PDF a échoué.");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const pdf = new window.jspdf.jsPDF({
+      orientation: canvas.width > canvas.height ? "landscape" : "portrait",
+      unit: "mm",
+      format: "letter"
+    });
+    const page = pdf.internal.pageSize;
+    const margin = 8;
+    const fit = Math.min((page.getWidth() - 2 * margin) / canvas.width,
+      (page.getHeight() - 2 * margin) / canvas.height);
+    const width = canvas.width * fit, height = canvas.height * fit;
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.88), "JPEG",
+      (page.getWidth() - width) / 2, (page.getHeight() - height) / 2, width, height);
+    const receipt = pdf.output("blob");
+    if (receipt.size > MAX_RECEIPT_BYTES) throw new Error("Le PDF converti dépasse 4 Mo.");
+    return receipt;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+
+$('pdf').onclick=async()=>{
+ if(!pendingReceipts.length)return toast('Ajoute une capture pour commencer.');
+ try{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(await prepareReceipt(pendingReceipts[0].file));
+ a.download='Essai.pdf'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+ }catch(e){toast(e.message)}
+}
+</script></body></html>
