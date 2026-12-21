@@ -121,6 +121,14 @@ async function run() {
     await phone.getByRole('button',{name:'Monter la page 3'}).tap();
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);
+    const damaged = await PDFDocument.load(b.buffer);
+    damaged.context.register(damaged.context.obj('RepereFictif'));
+    const raw = Buffer.from(await damaged.save({useObjectStreams:false}));
+    raw.write('!',raw.indexOf('/RepereFictif'));
+    await input.setInputFiles([{...b,buffer:raw}]);
+    await frame.locator('#files:enabled').waitFor({state:'attached'});
+    assert.match(await frame.locator('#issues').innerText(),/fichier réparé/);
+    assert.equal(await frame.locator('#count').innerText(),'1 page');
     await phone.close();
     assert.deepEqual(errors,[]);
     assert.ok(toolTraffic.length >= 4);
