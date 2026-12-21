@@ -42,10 +42,13 @@ async function scenarios(browser, base) {
     await page.locator('.select').nth(1).click();
     await page.locator('.select').nth(99).click({modifiers:['Shift']});
     assert.equal(await page.locator('.mark:checked').count(),99);
+    assert.equal(await page.locator('#right').getAttribute('aria-label'),'Tourner les 99 pages cochées à droite');
+    assert.equal(await page.locator('#position').getAttribute('title'),'Déplacer les 99 pages cochées');
     await page.locator('#right').click();
     const download=page.waitForEvent('download');
     await page.locator('#extract').click();
     const extracted=await PDFDocument.load(await fs.readFile(await (await download).path()));
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'extract');
     assert.equal(extracted.getPageCount(),99);
     assert.ok(extracted.getPages().every((p,i)=>p.getRotation().angle===90 && p.getWidth()===501+i));
     assert.equal(await page.locator('#pages li').count(),101);
@@ -56,6 +59,8 @@ async function scenarios(browser, base) {
     await page.locator('.mark').nth(50).click({modifiers:['Shift']});
     assert.equal(await page.locator('.mark:checked').count(),51);
     await page.locator('#titles').click();
+    await keep(page.locator('.rail-title'),false);
+    assert.match(await page.locator('.panel-row.active').innerText(),/Étage.pdf/);
     await page.getByRole('button',{name:'Monter le bloc'}).last().click();
     assert.match(await page.locator('.panel-row').first().innerText(),/B.pdf/);
     await page.locator('#tiles').click();
@@ -175,6 +180,7 @@ async function scenarios(browser, base) {
     await page.waitForFunction(()=>document.querySelector('#preview').height>2000);
     const pixels = await page.locator('#preview').evaluate(c=>c.width*c.height);
     const limit = touch ? 8000000 : 16000000;
+    assert.match(await page.locator('#preview-caption').innerText(),/Résolution maximale atteinte pour cet appareil/);
     assert.ok(pixels<=limit && pixels>limit*0.95, String(pixels));
   }, {touch});
   await scenario('06-espace', async ({page,input,a,b})=>{

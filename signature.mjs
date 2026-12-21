@@ -31,9 +31,21 @@ async function load() {
 const $=id=>document.getElementById(id);
 const clamp=(n,max)=>Math.max(0,Math.min(n,max));
 function rect(stamp, width, height) {
-  const w=Math.min(stamp.w,height*stamp.asset.ratio/width);
+  const w=Math.min(1,stamp.w,height*stamp.asset.ratio/width);
   const h=w*width/height/stamp.asset.ratio;
   return {x:clamp(stamp.x,1-w),y:clamp(stamp.y,1-h),w,h};
+}
+
+function dimensions(p) {
+  return p.turn%180 ? [p.height,p.width] : [p.width,p.height];
+}
+export function rotateStamp(p,delta) {
+  const [width,height]=dimensions(p);
+  const {x,y,w,h}=rect(p.stamp,width,height);
+  const cx=x+w/2,cy=y+h/2;
+  const stamp={...p.stamp,w:w*width/height};
+  const size=rect(stamp,height,width);
+  return {...stamp,x:(delta>0?1-cy:cy)-size.w/2,y:(delta>0?cx:1-cx)-size.h/2};
 }
 
 export async function drawSignature(out,page,p,images) {
@@ -42,7 +54,7 @@ export async function drawSignature(out,page,p,images) {
   const {asset}=stamp;
   if (!images.has(asset.id)) images.set(asset.id,await out.embedPng(asset.png));
   const source=await p.doc.viewer.getPage(p.index+1);
-  const rotation=page.getRotation().angle;
+  const rotation=(page.getRotation().angle%360+360)%360;
   const viewport=source.getViewport({scale:1,rotation});
   const {width,height}=viewport;
   const r=rect(stamp,width,height);
@@ -52,14 +64,14 @@ export async function drawSignature(out,page,p,images) {
     height:r.h*height/source.userUnit,rotate:globalThis.PDFLib.degrees(rotation)});
 }
 
-export function signatureTool({current,checked,edit,warn,status,forget,locked}) {
+export function signatureTool({current,checked,hasStamp,edit,warn,status,forget,locked}) {
   const modal=$('signature'), sheet=$('sheet'), overlay=$('stamp'), ink=$('ink');
   if (!modal) return;
   const ctx=ink.getContext('2d',{willReadFrequently:true});
-  let remembered, pending, gesture, drawn=false, generation=0, pen=null;
+  let original, remembered, pending, gesture, drawn=false, generation=0, pen=null;
   function resetInk() {
     ctx.clearRect(0,0,ink.width,ink.height);
-    drawn=false;pen=null;
+    original=null;drawn=false;pen=null;
     $('png').value='';
     $('sign-error').textContent='';
   }
@@ -88,7 +100,7 @@ export function signatureTool({current,checked,edit,warn,status,forget,locked}) 
   ink.onpointermove=e=>{
     if (e.pointerId!==pen) return;
     const [x,y]=point(e,ink);
-    ctx.lineTo(x*ink.width,y*ink.height);ctx.stroke();drawn=true;
+    ctx.lineTo(x*ink.width,y*ink.height);ctx.stroke();original=null;drawn=true;
   };
   ink.onlostpointercapture=()=>{pen=null;};
   $('blank').onclick=resetInk;
@@ -101,6 +113,9 @@ export function signatureTool({current,checked,edit,warn,status,forget,locked}) 
       const scale=Math.min(ink.width/image.width,ink.height/image.height);
       const w=image.width*scale,h=image.height*scale;
       ctx.drawImage(image,(ink.width-w)/2,(ink.height-h)/2,w,h);
+      original=document.createElement('canvas');
+      original.width=image.width;original.height=image.height;
+      original.getContext('2d').drawImage(image,0,0);
       drawn=true;
     } finally {image.close();}
   }
@@ -119,7 +134,7 @@ export function signatureTool({current,checked,edit,warn,status,forget,locked}) 
     modal.querySelector('form').reset();
     resetInk();
     $('multiple').disabled=!checked().length;
-    $('multiple').checked=!$('multiple').disabled;
+    $('multiple').checked=false;
     $('forget').hidden=!remembered;
     modal.showModal();
     if (remembered) {
@@ -132,26 +147,31 @@ export function signatureTool({current,checked,edit,warn,status,forget,locked}) 
     }
   };
   function capture() {
-    const pixels=ctx.getImageData(0,0,ink.width,ink.height).data;
-    let left=ink.width,top=ink.height,right=-1,bottom=-1;
+    const source=original || ink;
+    const pixels=source.getContext('2d').getImageData(0,0,source.width,source.height).data;
+    let left=source.width,top=source.height,right=-1,bottom=-1;
     for (let i=0;i<pixels.length;i+=4) {
       if (!pixels[i+3]) continue;
-      const x=i/4%ink.width,y=Math.floor(i/4/ink.width);
+      const x=i/4%source.width,y=Math.floor(i/4/source.width);
       left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);
     }
     if (right<0) throw Error('Trace ta signature ou importe un PNG.');
     const label=[$('signer').value.trim(),$('dated').checked?new Date().toLocaleDateString('fr-CA'):''].filter(Boolean).join(' · ');
     const c=document.createElement('canvas'), g=c.getContext('2d');
     const width=right-left+1,height=bottom-top+1;
-    g.font='26px sans-serif';
-    c.width=Math.max(width,Math.min(960,Math.ceil(g.measureText(label).width)));
-    c.height=height+(label?40:0);
-    g.drawImage(ink,left,top,width,height,(c.width-width)/2,0,width,height);
+    const scale=Math.min(1,3000/width);
+    const w=Math.round(width*scale),h=Math.max(1,Math.round(height*scale));
+    const factor=scale*Math.max(source.width/ink.width,source.height/ink.height);
+    const font=26*factor+'px sans-serif';
+    g.font=font;
+    c.width=Math.max(w,Math.min(3000,Math.ceil(g.measureText(label).width)));
+    c.height=h+(label?Math.ceil(40*factor):0);
+    g.drawImage(source,left,top,width,height,Math.floor((c.width-w)/2),0,w,h);
     if (label) {
-      g.fillStyle='#162e57';g.font='26px sans-serif';g.textAlign='center';
-      g.fillText(label,c.width/2,height+30,c.width);
+      g.fillStyle='#162e57';g.font=font;g.textAlign='center';
+      g.fillText(label,c.width/2,h+30*factor,c.width);
     }
-    return {id:crypto.randomUUID(),ink:ink.toDataURL(),png:c.toDataURL('image/png'),ratio:c.width/c.height};
+    return {id:crypto.randomUUID(),ink:source.toDataURL(),png:c.toDataURL('image/png'),ratio:c.width/c.height};
   }
   $('forget').onclick=async()=>{
     try {
@@ -176,7 +196,7 @@ export function signatureTool({current,checked,edit,warn,status,forget,locked}) 
         }
       }
       if (token!==generation || !modal.open) return;
-      pending={asset,ids:$('multiple').checked ? checked() : [current().id]};
+      pending={asset,multiple:$('multiple').checked,ids:checked()};
       modal.close();
       sheet.classList.add('placing');
       status('Clique dans la page pour placer la signature. Échap pour annuler.');
@@ -188,9 +208,11 @@ export function signatureTool({current,checked,edit,warn,status,forget,locked}) 
   sheet.addEventListener('click',e=>{
     if (!pending || locked() || e.target!==$('preview')) return;
     const [x,y]=point(e,$('preview'));
-    const {asset,ids}=pending;
+    const {asset}=pending;
+    const ids=pending.multiple ? pending.ids : [current().id];
     cancel();
-    edit(ids,{asset,x,y,w:.24});
+    if (ids.some(hasStamp) && !confirm('Remplacer la signature déjà placée sur cette page ?')) return;
+    edit(ids,p=>({asset,x,y,w:Math.min(.4,144/dimensions(p)[0])}));
   });
   $('erase').onclick=()=>edit([current().id],null);
   overlay.onpointerdown=e=>{

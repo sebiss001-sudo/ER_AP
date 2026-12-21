@@ -1,4 +1,4 @@
-import {signatureTool, drawSignature} from './signature.mjs';
+import {signatureTool, drawSignature, rotateStamp} from './signature.mjs';
 import * as draft from './draft.mjs';
 import * as pdfjs from './vendor/pdf-fusion/pdf.min.mjs';
 
@@ -37,7 +37,7 @@ function step(delta) {
   if (!page || busy) return;
   select(page.id);
   const row = rowFor(page.id);
-  list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top;
 }
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
@@ -110,6 +110,7 @@ function renderPanel() {
   for (const id of ['tiles','titles','outlines']) $(id).setAttribute('aria-pressed',String(id===panelMode));
   panel.hidden = panelMode==='tiles';
   list.hidden = !panel.hidden;
+  document.querySelector('.rail-title').hidden = !panel.hidden;
   $('scale').hidden = !panel.hidden;
   panel.replaceChildren();
   if (panel.hidden) return;
@@ -118,12 +119,13 @@ function renderPanel() {
     line.textContent=value;
     panel.append(line);
   }
-  function row(p,label,...actions) {
+  function row(block,label,...actions) {
+    const p=block[0];
     const line=document.createElement('div');
     line.className='panel-row';
     line.style.setProperty('--source',p.doc.color);
     line.dataset.page=p.id;
-    line.classList.toggle('active',p.id===selected);
+    line.classList.toggle('active',block.some(x=>x.id===selected));
     line.append(button(label,label,()=>select(p.id),busy),...actions);
     panel.append(line);
   }
@@ -144,7 +146,7 @@ function renderPanel() {
         refreshEdit('Bloc déplacé.');
       }
       const range=block.length>1 ? start+'–'+(start+block.length-1) : start;
-      row(block[0],block[0].doc.name+' · p. '+range,
+      row(block,block[0].doc.name+' · p. '+range,
         button('Sélectionner ce bloc','✓',()=>checkPages(block.map(p=>p.id)),busy),
         button('Monter le bloc','↑',()=>swap(-1),busy || !i),
         button('Descendre le bloc','↓',()=>swap(1),busy || i===blocks.length-1));
@@ -174,7 +176,7 @@ function renderPanel() {
       pages=pages.map((p,j)=>i===j ? {...p,titles:p.titles.filter(v=>v!==item)} : p);
       refreshEdit('Signet supprimé.');
     },busy);
-    row(pages[i],(i+1)+' · '+title,...(item?[remove]:[]));
+    row([pages[i]],(i+1)+' · '+title,...(item?[remove]:[]));
   }
 }
 function batchControls() {
@@ -187,16 +189,24 @@ function batchControls() {
   $('batch').hidden = $('uncheck').hidden = !marked.size;
   $('batch').textContent = 'Retirer (' + marked.size + ')';
   for (const id of ['batch','uncheck','left','right']) $(id).disabled = busy || !pages.length;
+  const target=marked.size ? marked.size===1 ? 'la page cochée' : 'les '+marked.size+' pages cochées' : 'la page active';
+  for (const [id,label] of [['left','Tourner '+target+' à gauche'],['right','Tourner '+target+' à droite'],['position','Déplacer '+target]]) {
+    if ($(id)) $(id).setAttribute('aria-label',$(id).title=label);
+  }
   if ($('position')) $('position').disabled = busy || pages.length < 2;
   $('undo').disabled = busy || !historyStack.length;
 }
 const signature=signatureTool({
   current:()=>pages.find(p=>p.id===selected),
   checked:()=>[...marked], locked:()=>busy, warn, status:text,
+  hasStamp:id=>pages.some(p=>p.id===id && p.stamp),
   edit(ids,stamp) {
     if (busy || !ids.length) return;
+    if (typeof stamp==='function' && pages.some(p=>ids.includes(p.id) && !p.width)) {
+      return warn('Dimensions indisponibles. Décoche les pages sans aperçu avant de signer.');
+    }
     snapshot();
-    pages=pages.map(p=>ids.includes(p.id) ? {...p,stamp} : p);
+    pages=pages.map(p=>ids.includes(p.id) ? {...p,stamp:typeof stamp==='function' ? stamp(p) : stamp} : p);
     if (!ids.includes(selected)) select(ids[0]);
     checkpoint();invalidateDownload();showPages();signature.show();
     text(stamp ? 'Signature appliquée à '+ids.length+' page'+plural(ids.length)+'. Glisse pour déplacer ou utilise la poignée pour redimensionner.' : 'Signature retirée.');
@@ -248,7 +258,8 @@ function rotate(delta, id) {
   snapshot();
   const ids = id ? new Set([id]) : marked.size ? marked : new Set([selected]);
   if (id) selected = id;
-  pages = pages.map(p => ids.has(p.id) ? {...p, turn:(p.turn+delta+360)%360} : p);
+  pages = pages.map(p => ids.has(p.id) ? {...p, turn:(p.turn+delta+360)%360,
+    stamp:p.stamp && p.width ? rotateStamp(p,delta) : p.stamp} : p);
   refreshEdit('Rotation de 90° appliquée à ' + ids.size + ' page' + plural(ids.size) + '.');
 }
 $('left').onclick = () => rotate(-90);
@@ -287,8 +298,14 @@ function fitPreview() {
   $('fit').textContent = Math.round(100*zoom)+' %';
   view.style.touchAction = zoom===1 ? 'pan-y pinch-zoom' : 'auto';
 }
-new ResizeObserver(fitPreview).observe(view);
-let zoomTimer;
+const previewSize=()=>Math.min(6000,Math.max(1350,view.clientWidth,view.clientHeight)*zoom*devicePixelRatio);
+new ResizeObserver(()=>{
+  fitPreview();
+  if (preview.hidden || previewSize()<=Number(preview.dataset.requested)) return;
+  clearTimeout(zoomTimer);
+  zoomTimer=setTimeout(()=>showPreview(true),150);
+}).observe(view);
+let zoomTimer,limitShown=false;
 function setZoom(value) {
   const x = (view.scrollLeft + view.clientWidth/2) / view.scrollWidth;
   const y = (view.scrollTop + view.clientHeight/2) / view.scrollHeight;
@@ -317,6 +334,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.target.matches('input,#split')) return;
   if ((e.ctrlKey || e.metaKey) && e.key==='z') {e.preventDefault(); undo();}
+  if (zoom>1 && view.contains(e.target)) return;
   if (e.key==='ArrowRight') step(1);
   if (e.key==='ArrowLeft') step(-1);
 });
@@ -478,16 +496,24 @@ function oversized(resources, seen = new Set()) {
 async function renderPage(p, canvas, max, seq) {
   const page = await p.doc.viewer.getPage(p.index + 1);
   if (seq !== undefined && seq !== previewSeq) return;
-  const limit = navigator.maxTouchPoints > 0 ? 8000000 : 16000000;
-  const base = page.getViewport({scale: 1});
-  const viewport = page.getViewport({rotation:(page.rotate+p.turn)%360, scale: Math.min(
-    max / Math.max(base.width, base.height), Math.sqrt(limit / (base.width * base.height)))});
-  canvas.width = 1;
-  canvas.height = Math.max(1, Math.floor(viewport.height));
-  canvas.width = Math.max(1, Math.floor(viewport.width));
-  const task = page.render({canvas, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE});
-  if (seq !== undefined) previewRender = task;
-  await task.promise;
+  try {
+    const limit = navigator.maxTouchPoints > 0 ? 8000000 : 16000000;
+    const base = page.getViewport({scale: 1});
+    if (seq===undefined) {
+      p.width=base.width;p.height=base.height;
+      if (oversized(p.doc.source.getPage(p.index).node.Resources())) throw new Error();
+    }
+    const requested=max/Math.max(base.width,base.height);
+    const ceiling=Math.sqrt(limit/(base.width*base.height));
+    const viewport = page.getViewport({rotation:(page.rotate+p.turn)%360, scale:Math.min(requested,ceiling)});
+    canvas.width = 1;
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    const task = page.render({canvas, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE});
+    if (seq !== undefined) previewRender = task;
+    await task.promise;
+    return requested>ceiling;
+  } finally { if (seq===undefined) page.cleanup(); }
 }
 async function showPreview(refine=false) {
   clearTimeout(zoomTimer);
@@ -507,8 +533,10 @@ async function showPreview(refine=false) {
   // Au zoom, garder le rendu visible jusqu’à la fin du nouveau dessin.
   const target = refine && !preview.hidden ? preview.cloneNode(false) : preview;
   try {
-    await renderPage(p, target, Math.min(6000,1350*zoom*devicePixelRatio), seq);
+    const max=previewSize();
+    const limited=await renderPage(p,target,max,seq);
     if (seq !== previewSeq) return;
+    target.dataset.requested=limited ? 6000 : max;
     if (target !== preview) {
       const previous = preview;
       previous.replaceWith(target);
@@ -516,6 +544,10 @@ async function showPreview(refine=false) {
       previous.width = previous.height = 1;
     }
     preview.hidden = false; fitPreview(); if (!refine) view.scrollTo(0,0); caption.textContent = label;
+    if (limited && !limitShown) {
+      caption.textContent+=' · Résolution maximale atteinte pour cet appareil.';
+      limitShown=true;
+    }
     signature?.show();
   } catch {
     if (seq === previewSeq) caption.textContent = `${label} · Aperçu non disponible`;
@@ -610,6 +642,12 @@ async function importFiles(files, saved) {
       const viewer = await task.promise;
       if (viewer.numPages !== size) throw new Error('le nombre de pages ne concorde pas');
       const doc = { bytes, digest, color:'hsl('+((205+sourceIndex++*137)%360)+' 74% 43%)', name: file.name, source, viewer, task, size: file.size };
+      const removed=[];
+      for (const page of source.getPages()) keepStaticAnnotations(page,removed);
+      if (removed.length) {
+        const types=[...new Set(removed)].join(', ');
+        warn(file.name+' — '+removed.length+' annotation'+plural(removed.length)+' ('+types+') '+(removed.length===1?'ne sera pas conservée':'ne seront pas conservées')+" à l'export.");
+      }
       const titles = await readTitles(viewer,file.name);
       if (saved) {
         if (digest) doc.bytes=null;
@@ -624,7 +662,6 @@ async function importFiles(files, saved) {
         const p = { id: nextId++, turn:0, index: i, doc, titles:titles.get(i)||[] };
         const canvas = document.createElement('canvas');
         try {
-          if (oversized(source.getPage(i).node.Resources())) throw new Error();
           await renderPage(p, canvas, 220); p.thumb = canvas.toDataURL('image/png'); }
         catch {
           p.warning = 'Aperçu indisponible. Page conservée dans le PDF.';
@@ -665,8 +702,8 @@ async function importFiles(files, saved) {
 }
 
 const supportedAnnotations = new Set(['/Text','/FreeText','/Line','/Square','/Circle','/Polygon','/PolyLine','/Highlight','/Underline','/Squiggly','/StrikeOut','/Stamp','/Caret','/Ink']);
-function keepStaticAnnotations(page) {
-  page.node.delete(nameKey('AA'));
+function keepStaticAnnotations(page,removed) {
+  if (!removed) page.node.delete(nameKey('AA'));
   const annots = page.node.lookupMaybe(nameKey('Annots'), PDFArray);
   if (!annots) return;
   for (let i = annots.size() - 1; i >= 0; i--) {
@@ -676,6 +713,7 @@ function keepStaticAnnotations(page) {
       const action = ann.lookupMaybe(nameKey('A'), PDFDict);
       const uri = action?.lookup(nameKey('URI'))?.decodeText?.();
       if (action?.lookup(nameKey('S'))?.toString() === '/URI' && /^(https?:\/\/|mailto:)/i.test(uri)) {
+        if (removed) continue;
         const context = page.doc.context;
         annots.set(i, context.register(context.obj({
           Type:'Annot', Subtype:'Link', Rect:ann.lookup(nameKey('Rect')), Border:[0,0,0],
@@ -684,7 +722,12 @@ function keepStaticAnnotations(page) {
         continue;
       }
     }
-    if (!ann || !supportedAnnotations.has(subtype)) { annots.remove(i); continue; }
+    if (!ann || !supportedAnnotations.has(subtype)) {
+      if (removed) removed.push(subtype?.slice(1) || 'inconnu');
+      else annots.remove(i);
+      continue;
+    }
+    if (removed) continue;
     for (const k of ['A','AA','JS','Popup','Parent','IRT','FS','Sound','Movie','RichMediaContent']) ann.delete(nameKey(k));
   }
 }
@@ -772,7 +815,8 @@ async function exportPDF(extract=false) {
     }
     for (const p of ordered) {
       const page = copies.get(p);
-      if (p.turn) page.setRotation(globalThis.PDFLib.degrees((page.getRotation().angle+p.turn)%360));
+      const angle=page.getRotation().angle;
+      if (p.turn || angle<0 || angle>=360) page.setRotation(globalThis.PDFLib.degrees(((angle+p.turn)%360+360)%360));
       keepStaticAnnotations(page);
       await drawSignature(out,page,p,images);
       out.addPage(page);
@@ -793,7 +837,7 @@ async function exportPDF(extract=false) {
     text(`PDF prêt : ${ordered.length} page${plural(ordered.length)}. Si le téléchargement ne démarre pas, utilise « Télécharger à nouveau ».`);
   } catch (err) {
     text(`Impossible de créer le PDF : ${err.message || 'erreur de lecture'}.`);
-  } finally { busy = false; showPages(); save.focus(); }
+  } finally { busy = false; showPages(); (extract ? $('extract') : save).focus(); }
 }
 input.addEventListener('change', () => { const files = [...input.files]; input.value = ''; void addFiles(files); });
 const drop = $('drop-zone');

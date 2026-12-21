@@ -110,8 +110,8 @@ nav{gap:2px}nav button{padding:3px}
 .panel-row button:first-child{text-align:left;flex:1;min-width:70px;overflow-wrap:anywhere}
 .panel-row.active{outline:2px solid #2386d0}
 li:has(.mark:checked){background:#cbe8ff}
-#sheet{position:relative;width:fit-content;margin:auto}
-#sheet #preview{margin:0 0 12px}
+#sheet{position:relative;width:fit-content;margin:0 auto 12px}
+#sheet #preview{margin:0}
 #sheet.placing{cursor:crosshair;outline:2px solid #68c5ff}
 #stamp{position:absolute;cursor:move;touch-action:none;outline:1px dashed #0673b9}
 #stamp img{display:block;width:100%;height:100%;pointer-events:none}
@@ -130,3 +130,5 @@ li:has(.mark:checked){background:#cbe8ff}
 #lifetime{font-size:12px}
 #signature button{min-width:0}
 @media(max-width:600px){#panel{max-height:55dvh;flex:auto}.bar button,.bar .button{padding-inline:6px;font-size:12px}}
+
+@media(pointer:coarse){#stamp button{min-width:44px;min-height:44px}}
