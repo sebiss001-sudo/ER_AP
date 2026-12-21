@@ -400,6 +400,27 @@ function keepStaticAnnotations(page) {
     for (const k of ['A','AA','JS','Popup','Parent','IRT','FS','Sound','Movie','RichMediaContent']) ann.delete(nameKey(k));
   }
 }
+// Copier le catalogue avec les pages pour partager les mêmes références de calques.
+async function copyWithLayers(out, source, indices, layers) {
+  const properties = source.catalog.lookupMaybe(nameKey('OCProperties'), PDFDict);
+  if (!properties) return out.copyPages(source, indices);
+  const node = source.getPage(indices[0]).node;
+  const key = nameKey('ERAPLayers'+crypto.randomUUID());
+  node.set(key, properties);
+  let copies;
+  try { copies = await out.copyPages(source, indices); }
+  finally { node.delete(key); }
+  const copied = copies[0].node.lookup(key);
+  copies[0].node.delete(key);
+  const groups = copied.lookup(nameKey('OCGs'), PDFArray).asArray();
+  const config = copied.lookup(nameKey('D'), PDFDict);
+  const enabled = config.lookupMaybe(nameKey('ON'), PDFArray)?.asArray() || [];
+  const disabled = config.lookupMaybe(nameKey('OFF'), PDFArray)?.asArray() || [];
+  const hidden = config.lookup(nameKey('BaseState'))?.toString()==='/OFF';
+  layers.all.push(...groups);
+  layers.off.push(...groups.filter(ref=>disabled.includes(ref) || (hidden && !enabled.includes(ref))));
+  return copies;
+}
 async function exportPDF() {
   if (busy || !pages.length) return;
   const ordered = pages.slice();
@@ -407,11 +428,12 @@ async function exportPDF() {
   busy = true; showPages(); invalidateDownload(); text('Assemblage du PDF…');
   try {
     const out = await PDFDocument.create();
+    const layers = {all:[], off:[]};
     for (let i = 0; i < ordered.length;) {
       const { doc } = ordered[i];
       const indices = [];
       do { indices.push(ordered[i++].index); } while (i < ordered.length && ordered[i].doc === doc);
-      const copies = await out.copyPages(doc.source, indices);
+      const copies = await copyWithLayers(out, doc.source, indices, layers);
       for (const page of copies) {
         const turn = ordered[out.getPageCount()].turn;
         if (turn) page.setRotation(globalThis.PDFLib.degrees((page.getRotation().angle+turn)%360));
@@ -419,6 +441,9 @@ async function exportPDF() {
         out.addPage(page);
       }
     }
+    if (layers.all.length) out.catalog.set(nameKey('OCProperties'), out.context.obj({
+      OCGs:layers.all, D:{BaseState:'ON', OFF:layers.off, Order:layers.all}
+    }));
     const bytes = await out.save({updateFieldAppearances: false});
     downloadUrl = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
     download.href = downloadUrl; download.download = `${basename}.pdf`; download.hidden = false;
