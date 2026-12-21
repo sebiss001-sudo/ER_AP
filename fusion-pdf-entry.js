@@ -13,7 +13,9 @@
   link.addEventListener('click', event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !dialog.showModal) return;
     event.preventDefault();
-    frame.dataset.owner = app.getActiveAccount?.()?.homeAccountId || document.getElementById('mode-user').textContent || 'demo';
+    try {
+      frame.dataset.owner = app.getActiveAccount?.()?.homeAccountId || document.getElementById('mode-user').textContent || 'demo';
+    } catch { frame.dataset.owner = 'demo'; }
     if (!frame.hasAttribute('src')) frame.src = link.href;
     dialog.showModal();
     try {sessionStorage.setItem(flag,'yes');} catch {}
