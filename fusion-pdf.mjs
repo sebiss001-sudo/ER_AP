@@ -230,6 +230,7 @@ function showPages(focus) {
 $('position')?.addEventListener('click', () => {
   const ids = marked.size ? marked : new Set([selected]);
   const group = pages.filter(p=>ids.has(p.id));
+  if (!group.length || busy) return;
   const max = pages.length-group.length+1;
   const answer = prompt('Première position du groupe (1 à '+max+')');
   if (answer === null || busy) return;

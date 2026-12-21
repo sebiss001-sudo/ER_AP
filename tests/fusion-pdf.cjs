@@ -136,6 +136,16 @@ async function scenarios(browser, base) {
     assert.equal(await frame.locator('#count').innerText(),'2 pages');
     assert.doesNotMatch(await frame.locator('#pages').innerText(),/B.pdf/);
   });
+  await scenario('07-vide', async ({page,input,b})=>{
+    await input.setInputFiles(b);
+    await page.getByRole('button',{name:'Retirer la page 1'}).click();
+    assert.equal(await page.evaluate(()=>{
+      let prompted=false;
+      window.prompt=()=>{prompted=true;return null;};
+      document.querySelector('#position').dispatchEvent(new Event('click'));
+      return prompted;
+    }),false);
+  });
   await scenario('07-deplacer', async ({page,frame,input,a,b,form})=>{
     await input.setInputFiles([a,b]);
     await frame.getByText('3 pages',{exact:true}).waitFor();
