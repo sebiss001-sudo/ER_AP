@@ -393,8 +393,9 @@ async function importFiles(files, saved) {
       if (!size) throw new Error('ce PDF ne contient aucune page');
       if (size > MAX_PAGES || (!saved && size + pages.length > MAX_PAGES)) throw new Error('la limite est de 200 pages au total');
       const acro = source.catalog.getAcroForm();
-      if (source.catalog.has(nameKey('Perms')) || acro?.dict.has(nameKey('SigFlags')) ||
-          acro?.getAllFields().some(([field]) => field.dict.lookup(nameKey('FT'))?.toString()==='/Sig')) {
+      const signatures = acro?.getAllFields().filter(([field]) =>
+        field.getInheritableAttribute(nameKey('FT'))?.toString()==='/Sig') || [];
+      if (signatures.some(([field]) => field.V())) {
         throw new Error('la fusion invaliderait la signature numérique');
       }
       if (acro?.dict.has(nameKey('XFA'))) throw new Error('les formulaires XFA ne sont pas pris en charge');
@@ -403,8 +404,21 @@ async function importFiles(files, saved) {
         if (!saved && !confirm(file.name+' — Aplatir le formulaire ? Les champs ne seront plus modifiables.')) {
           throw new Error('ajout annulé pour les formulaires modifiables');
         }
-        source.getForm().flatten();
-        previewBytes = await source.save();
+        try {
+          // pdf-lib attend une apparence même pour une case de signature vide.
+          for (const [field] of signatures) {
+            for (const widget of field.getWidgets()) {
+              if (!widget.getAppearances()?.normal) {
+                const blank = source.context.formXObject([], {BBox:[0,0,1,1]});
+                widget.setNormalAppearance(source.context.register(blank));
+              }
+            }
+          }
+          source.getForm().flatten();
+          previewBytes = await source.save();
+        } catch {
+          throw new Error('formulaire impossible à aplatir');
+        }
       }
       task = pdfjs.getDocument({
         data: previewBytes.slice(), enableXfa: false, isEvalSupported: false, stopAtErrors: true,

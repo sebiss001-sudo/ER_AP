@@ -178,9 +178,22 @@ async function scenarios(browser, base) {
     await frame.getByText(/Formulaire.pdf.*XFA/).waitFor();
     fields.delete(key('XFA'));
     fields.set(key('SigFlags'),filled.context.obj(3));
+    const sig = filled.context.obj({FT:'Sig',Type:'Annot',Subtype:'Widget',Rect:[0,0,10,10]});
+    const ref = filled.context.register(sig);
+    fields.lookup(key('Fields')).push(ref);
+    filled.getPage(0).node.addAnnot(ref);
+    page.once('dialog', dialog=>dialog.accept());
+    await input.setInputFiles([{...form,buffer:Buffer.from(await filled.save({updateFieldAppearances:false}))}]);
+    await input.waitFor({state:'attached'});
+    assert.equal(await frame.locator('#count').innerText(),'2 pages');
+    sig.set(key('V'),filled.context.obj({Type:'Sig'}));
     await input.setInputFiles([{...form,buffer:Buffer.from(await filled.save({updateFieldAppearances:false}))}]);
     await frame.getByText(/Formulaire.pdf.*signature numérique/).waitFor();
-    assert.equal(await frame.locator('#count').innerText(),'1 page');
+    await page.evaluate(()=>{PDFLib.PDFForm.prototype.flatten=()=>{throw Error('Test');};});
+    page.once('dialog', dialog=>dialog.accept());
+    await input.setInputFiles(form);
+    await frame.getByText(/formulaire impossible à aplatir/).waitFor();
+    assert.equal(await frame.locator('#count').innerText(),'2 pages');
   });
   await scenario('09-lecture', async ({page,frame,input,a,b,form})=>{
     const damaged = await PDFDocument.load(b.buffer);
