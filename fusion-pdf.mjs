@@ -528,6 +528,11 @@ function addBookmarks(out, ordered) {
 async function copyWithLayers(out, source, indices, layers) {
   const properties = source.catalog.lookupMaybe(nameKey('OCProperties'), PDFDict);
   if (!properties) return out.copyPages(source, indices);
+  if (!(properties.lookup(nameKey('D')) instanceof PDFDict) ||
+      !(properties.lookup(nameKey('OCGs')) instanceof PDFArray)) {
+    warn('Calques incomplets. Pages copiées sans calques. Vérifie leur visibilité.');
+    return out.copyPages(source, indices);
+  }
   const node = source.getPage(indices[0]).node;
   const key = nameKey('ERAPLayers'+crypto.randomUUID());
   node.set(key, properties);

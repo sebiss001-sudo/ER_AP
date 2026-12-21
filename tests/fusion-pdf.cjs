@@ -83,6 +83,23 @@ async function scenarios(browser, base) {
     assert.equal(links.size(),1);
     assert.equal(lookup(lookup(links.lookup(0),'A'),'URI').decodeText(),uri);
   });
+  await scenario('14-incomplets', async ({page,input,a,b})=>{
+    const {PDFName} = require('../vendor/pdf-fusion/pdf-lib.min.js');
+    for (const [file,props] of [[a,{OCGs:[]}],[b,{D:{}}]]) {
+      const doc = await PDFDocument.load(file.buffer);
+      doc.catalog.set(PDFName.of('OCProperties'),doc.context.obj(props));
+      file.buffer = Buffer.from(await doc.save());
+    }
+    await input.setInputFiles([a,b]);
+    await page.locator('#save:enabled').click();
+    await page.locator('#save:enabled').waitFor();
+    assert.match(await page.locator('#issues').innerText(),/sans calques/);
+    assert.equal(await page.locator('#download').isVisible(),true);
+    const event = page.waitForEvent('download');
+    await page.locator('#download').click();
+    const output = await PDFDocument.load(await fs.readFile(await (await event).path()));
+    assert.equal(output.getPageCount(),3);
+  });
   await scenario('14-calques', async ({page,frame,input,a,b,form})=>{
     const {PDFName, PDFString} = require('../vendor/pdf-fusion/pdf-lib.min.js');
     const layerDoc = await PDFDocument.load(a.buffer);
