@@ -13,6 +13,9 @@ function done(message) {
   window.removeEventListener('beforeunload', guard);
   note.textContent = message;
 }
+export function exported() {
+  if (unsafe) done('Téléchargement demandé. Vérifie le fichier avant de quitter.');
+}
 export function failed() {
   unsafe = true;
   saving();
