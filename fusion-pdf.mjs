@@ -56,6 +56,7 @@ function batchControls() {
   $('batch').hidden = $('uncheck').hidden = !marked.size;
   $('batch').textContent = 'Retirer (' + marked.size + ')';
   for (const id of ['batch','uncheck','left','right']) $(id).disabled = busy || !pages.length;
+  if ($('position')) $('position').disabled = busy || pages.length < 2;
   $('undo').disabled = busy || !historyStack.length;
 }
 function snapshot() {
@@ -215,6 +216,21 @@ function showPages(focus) {
     (focus.direction && !moveButton?.disabled ? moveButton : row?.querySelector('.select'))?.focus();
   }
 }
+$('position')?.addEventListener('click', () => {
+  const ids = marked.size ? marked : new Set([selected]);
+  const group = pages.filter(p=>ids.has(p.id));
+  const max = pages.length-group.length+1;
+  const answer = prompt('Première position du groupe (1 à '+max+')');
+  if (answer === null || busy) return;
+  const position = Number(answer);
+  if (!Number.isInteger(position) || position<1 || position>max) return warn('Position invalide.');
+  snapshot();
+  pages = pages.filter(p=>!ids.has(p.id));
+  pages.splice(position-1,0,...group);
+  selected = group[0].id;
+  refreshEdit('Déplacement à la position '+position+'.');
+  rowFor(selected)?.scrollIntoView({block:'nearest'});
+});
 function move(id, target, direction) {
   const from = pages.findIndex(p => p.id === id);
   if (busy || from < 0 || target < 0 || target >= pages.length || from === target) return;
