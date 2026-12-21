@@ -63,6 +63,7 @@ function snapshot() {
   if (historyStack.length > 20) historyStack.shift();
 }
 function refreshEdit(message) {
+  releaseUnused();
   draft.checkpoint(pages,selected);
   invalidateDownload();
   showPages();
@@ -244,6 +245,11 @@ function move(id, target, direction) {
   draft.checkpoint(pages,selected);
   invalidateDownload(); showPages({id, direction}); text(`Page déplacée à la position ${target + 1}.`);
 }
+function releaseUnused() {
+  const retained = new Set(pages.map(p=>p.doc));
+  for (const item of historyStack) for (const p of item.pages) retained.add(p.doc);
+  for (const doc of documents) if (!retained.has(doc)) release(doc);
+}
 function release(doc) { documents.delete(doc); void doc.task.destroy().catch(() => {}); }
 function remove(id, batch=false) {
   if (busy) return;
@@ -326,8 +332,7 @@ async function addFiles(files, saved=null) {
   busy = true; showPages();
   if (!saved) draft.saving();
 
-  historyStack.length=0;
-  for (const doc of documents) if (!pages.some(p=>p.doc===doc)) release(doc);
+  releaseUnused();
   let added = 0, totalSize = [...documents].reduce((sum, d) => sum + d.size, 0);
   for (const file of files) {
     let task;
@@ -359,6 +364,7 @@ async function addFiles(files, saved=null) {
         doc.cacheId=saved.ids[documents.size];
         doc.expiry=saved.expiry;
       }
+      if (!saved) snapshot();
       documents.add(doc); totalSize += file.size; task = null;
       for (let i = 0; i < size; i++) {
         if (saved && !saved.order.some(([d,n])=>d===documents.size-1 && n===i)) continue;

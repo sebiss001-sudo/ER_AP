@@ -110,6 +110,18 @@ async function scenarios(browser, base) {
     await frame.locator('#preview[height="5400"]').waitFor({timeout:5000});
     assert.equal(await frame.locator('#preview').getAttribute('width'),'4050');
   });
+  await scenario('06-historique', async ({page,frame,input,a,b,form})=>{
+    await input.setInputFiles(a);
+    await frame.getByRole('button',{name:'Retirer la page 1'}).click();
+    await input.setInputFiles(b);
+    await frame.locator('#save:enabled').waitFor();
+    assert.equal(await frame.locator('#undo').isEnabled(),true);
+    await frame.locator('#undo').click();
+    assert.equal(await frame.locator('#count').innerText(),'1 page');
+    await frame.locator('#undo').click();
+    assert.equal(await frame.locator('#count').innerText(),'2 pages');
+    assert.doesNotMatch(await frame.locator('#pages').innerText(),/B.pdf/);
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
