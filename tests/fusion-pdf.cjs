@@ -120,6 +120,13 @@ async function run() {
     await phone.getByText('3 pages',{exact:true}).waitFor();
     await phone.getByRole('button',{name:'Monter la page 3'}).tap();
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
+    await phone.locator('.mark').nth(1).check();
+    await phone.locator('.mark').nth(2).check();
+    assert.equal(await phone.locator('#position').count(),1);
+    phone.once('dialog', dialog=>dialog.accept('1'));
+    await phone.locator('#position').tap();
+    assert.match(await phone.locator('li').first().innerText(),/B.pdf/);
+    assert.match(await phone.locator('li').last().innerText(),/A.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);
     await phone.close();
     assert.deepEqual(errors,[]);
