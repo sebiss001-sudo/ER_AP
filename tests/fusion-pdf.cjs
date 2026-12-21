@@ -270,6 +270,12 @@ async function run() {
     const downloadButton = frame.getByRole('button',{name:'Enregistrer sous'});
     await frame.getByRole('heading',{name:'Combiner des PDF'}).waitFor();
     assert.equal(await downloadButton.isDisabled(),true);
+    const inventory = JSON.parse(await fs.readFile(path.join(root,'vendor/pdf-fusion/versions.json'),'utf8'));
+    for (const name of ['pdf-lib.min.js','pdf.min.mjs','pdf.worker.min.mjs']) {
+      const bytes = await fs.readFile(path.join(root,'vendor/pdf-fusion',name));
+      assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),inventory[name].sha256);
+      assert.ok(inventory[name].version);
+    }
     const [a,b,form] = await Promise.all([file('A.pdf',[301,302]),file('B.pdf',[401]),file('Formulaire.pdf',[450],true)]);
     await input.setInputFiles([a,b,form,{name:'Invalide.pdf',mimeType:'application/pdf',buffer:Buffer.from('pas un PDF')}]);
     await frame.getByText('3 pages',{exact:true}).waitFor();
