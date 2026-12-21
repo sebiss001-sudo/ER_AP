@@ -120,7 +120,17 @@ function enableBlockDrag(panel,line,move) {
     label.setPointerCapture(e.pointerId);
   };
   function locate(x,y) {
-    const next=document.elementFromPoint(x,y)?.closest('#panel .panel-row');
+    const hit=document.elementFromPoint(x,y);
+    let next=hit?.closest('#panel .panel-row');
+    if (!next && panel.contains(hit)) {
+      // Entre deux lignes, viser le voisin du côté opposé au bloc déplacé.
+      const rows=[...panel.querySelectorAll('.panel-row')];
+      const above=y<line.getBoundingClientRect().top;
+      next=(above ? rows : rows.reverse()).find(row=>{
+        const box=row.getBoundingClientRect();
+        return above ? box.top>=y : box.bottom<=y;
+      });
+    }
     if (target===next) return;
     target?.classList.remove('drop-above','drop-below');
     target=next;
@@ -187,7 +197,7 @@ function renderPanel() {
     return line;
   }
   if (panelMode==='titles') {
-    note('Glisse un document sur une autre ligne ou utilise les flèches pour déplacer tout le bloc.');
+    note('Glisse le nom du document ou sa poignée ⠿ jusqu’à la ligne bleue, ou utilise les flèches.');
     const blocks=[];
     for (const p of pages) {
       if (blocks.at(-1)?.[0].doc!==p.doc) blocks.push([]);

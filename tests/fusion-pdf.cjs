@@ -41,6 +41,20 @@ async function scenarios(browser, base) {
     await page.locator('#titles').click();
     const labels=page.locator('.block-label');
     const order=async()=> (await labels.allInnerTexts()).map(t=>t.match(/[ABC]\.pdf/)[0]);
+    const rows=page.locator('.panel-row');
+    const first=await rows.first().boundingBox(), last=await rows.last().boundingBox();
+    const middle=await rows.nth(1).boundingBox();
+    async function drag(from,y,indicator) {
+      await page.mouse.move(from.x+25,from.y+20);
+      await page.mouse.down();
+      await page.mouse.move(from.x+25,y,{steps:10});
+      await page.locator(indicator).waitFor();
+      await page.mouse.up();
+    }
+    await drag(last,(first.y+first.height+middle.y)/2,'.drop-above');
+    assert.deepEqual(await order(),['A.pdf','C.pdf','B.pdf']);
+    await drag(middle,last.y+last.height+12,'.drop-below');
+    assert.deepEqual(await order(),['A.pdf','B.pdf','C.pdf']);
     await labels.first().dragTo(labels.last());
     assert.deepEqual(await order(),['B.pdf','C.pdf','A.pdf']);
     const download=page.waitForEvent('download');
