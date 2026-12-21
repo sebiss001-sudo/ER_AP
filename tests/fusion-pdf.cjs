@@ -218,6 +218,21 @@ async function scenarios(browser, base) {
     await page.locator('#files:enabled').setInputFiles(b);
     await page.getByText(/contenu identique/).waitFor();
   });
+  await scenario('18-nettoyage', async ({page,frame,input,a,b,form})=>{
+    const records = ()=>frame.locator('body').evaluate(()=>new Promise((resolve,reject)=>{
+      const db=indexedDB.open('erap-pdf-v1');
+      db.onsuccess=()=>{
+        const count=db.result.transaction('files').objectStore('files').count();
+        count.onsuccess=()=>{db.result.close();resolve(count.result);};
+        count.onerror=()=>reject(count.error);
+      };
+    }));
+    const initial = await records();
+    await input.setInputFiles([b,a]);
+    await frame.getByRole('button',{name:'Retirer la page 1'}).click();
+    await frame.locator('#clear').click();
+    assert.equal(await records(),initial);
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {

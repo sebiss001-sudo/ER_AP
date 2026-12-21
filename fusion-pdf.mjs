@@ -266,7 +266,7 @@ function releaseUnused() {
   for (const item of historyStack) for (const p of item.pages) retained.add(p.doc);
   for (const doc of documents) if (!retained.has(doc)) release(doc);
 }
-function release(doc) { documents.delete(doc); void doc.task.destroy().catch(() => {}); }
+function release(doc) { if (doc.cacheId) draft.forget([doc.cacheId]); documents.delete(doc); void doc.task.destroy().catch(() => {}); }
 function remove(id, batch=false) {
   if (busy) return;
   const ids=batch ? marked : new Set([id]);

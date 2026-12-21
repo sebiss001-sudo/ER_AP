@@ -29,7 +29,7 @@ function transact(action) {
     tx.oncomplete=()=>resolve(request?.result);
   });
 }
-function forget(ids) {
+export function forget(ids) {
   if (ids?.length) transact(store=>{for(const id of ids) store.delete(id);}).catch(()=>{});
 }
 export function discard() {
