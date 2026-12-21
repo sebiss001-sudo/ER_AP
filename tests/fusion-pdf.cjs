@@ -35,6 +35,32 @@ async function scenarios(browser, base) {
       console.log('PASS',name);
     } finally { await page.close(); }
   }
+  await scenario('atelier-selection', async ({page,input,b})=>{
+    const plans=await file('Étage.pdf',Array.from({length:100},(_,i)=>500+i));
+    await input.setInputFiles([plans,b]);
+    await page.locator('#save:enabled').waitFor({timeout:60000});
+    await page.locator('.select').nth(1).click();
+    await page.locator('.select').nth(99).click({modifiers:['Shift']});
+    assert.equal(await page.locator('.mark:checked').count(),99);
+    await page.locator('#right').click();
+    const download=page.waitForEvent('download');
+    await page.locator('#extract').click();
+    const extracted=await PDFDocument.load(await fs.readFile(await (await download).path()));
+    assert.equal(extracted.getPageCount(),99);
+    assert.ok(extracted.getPages().every((p,i)=>p.getRotation().angle===90 && p.getWidth()===501+i));
+    assert.equal(await page.locator('#pages li').count(),101);
+    await page.locator('#all').click();
+    assert.equal(await page.locator('.mark:checked').count(),101);
+    await page.locator('#uncheck').click();
+    await page.locator('.mark').first().check();
+    await page.locator('.mark').nth(50).click({modifiers:['Shift']});
+    assert.equal(await page.locator('.mark:checked').count(),51);
+    await page.locator('#titles').click();
+    await page.getByRole('button',{name:'Monter le bloc'}).last().click();
+    assert.match(await page.locator('.panel-row').first().innerText(),/B.pdf/);
+    await page.locator('#tiles').click();
+    assert.match(await page.locator('.label').first().innerText(),/B.pdf/);
+  });
   await scenario('01-taille-export', async ({page,frame,input,a,b,form})=>{
     const plans = await PDFDocument.create();
     const image = await plans.embedPng(await page.evaluate(() => {
@@ -355,6 +381,12 @@ async function run() {
     await keep(page.locator('[data-mode-btn=personal]'),true);
     assert.equal(await page.locator('[data-mode-btn=work]').count(),0);
     await entry.click();
+    for (const [width,height] of [[1855,1032],[1366,768],[390,844]]) {
+      await page.setViewportSize({width,height});
+      const bounds=await page.locator('#fusion-pdf-dialog').boundingBox();
+      assert.equal(bounds.width,width);
+      assert.equal(bounds.height,height);
+    }
     const frame = page.frameLocator('#fusion-pdf-frame');
     assert.equal(await page.locator('#fusion-pdf-frame').getAttribute('data-owner'),'demo');
     const input = frame.locator('#files:enabled');

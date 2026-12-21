@@ -82,7 +82,7 @@ export async function cache(docs) {
     doc.cacheId=id; doc.expiry=expiry;
   }
 }
-export function checkpoint(pages,selected) {
+export function checkpoint(pages,selected,options) {
   if (!note) return;
   if (!pages.length) { try {sessionStorage.removeItem(slot);done("Aucune page à restaurer.");} catch {failed();} return; }
   if (unsafe) return failed();
@@ -91,7 +91,7 @@ export function checkpoint(pages,selected) {
     const ids=docs.map(d=>d.cacheId);
     const expiry=Math.min(...docs.map(d=>d.expiry));
     if (ids.some(id=>!id) || !(expiry>Date.now())) throw Error();
-    const next={secret,ids,expiry,names:docs.map(d=>d.name),
+    const next={secret,ids,expiry,...options,titles:pages.map(p=>p.titles),names:docs.map(d=>d.name),
       filename:document.getElementById('filename').value,
       active:pages.findIndex(p=>p.id===selected),
       order:pages.map(p=>[docs.indexOf(p.doc),p.index,p.turn])};

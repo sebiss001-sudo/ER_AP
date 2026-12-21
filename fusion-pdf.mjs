@@ -1,3 +1,4 @@
+import {signatureTool, drawSignature} from './signature.mjs';
 import * as draft from './draft.mjs';
 import * as pdfjs from './vendor/pdf-fusion/pdf.min.mjs';
 
@@ -52,20 +53,178 @@ function invalidateDownload() {
 const marked = new Set(), historyStack = [];
 let zoom = 1, sourceIndex = 0;
 const formatSize = bytes => bytes < 1048576 ? Math.ceil(bytes/1024)+' ko' : (bytes/1048576).toFixed(1)+' Mo';
+let anchor = null, panelMode = 'tiles', keepOriginal = true, fileTitles = true;
+function checkPages(ids) {
+  marked.clear();
+  ids.forEach(id=>marked.add(id));
+  for (const row of list.children) row.querySelector('.mark').checked=marked.has(Number(row.dataset.id));
+  batchControls();
+}
+function selectRange(p) {
+  const first = pages.findIndex(item=>item.id===(anchor ?? selected));
+  const last = pages.indexOf(p);
+  const start = first<0 ? last : first;
+  checkPages(pages.slice(Math.min(start,last),Math.max(start,last)+1).map(item=>item.id));
+}
+if ($('all')) $('all').onclick=()=>checkPages(pages.map(p=>p.id));
+for (const mode of ['tiles','titles','outlines']) {
+  $(mode)?.addEventListener('click',()=>{
+    panelMode=mode;
+    renderPanel();
+  });
+}
+async function readTitles(viewer, name) {
+  const titles = new Map();
+  async function visit(entries,parent=null) {
+    for (const entry of entries || []) {
+      let ancestor=parent;
+      try {
+        const dest = typeof entry.dest==='string' ? await viewer.getDestination(entry.dest) : entry.dest;
+        if (dest?.length) {
+          const index = Number.isInteger(dest[0]) ? dest[0] : await viewer.getPageIndex(dest[0]);
+          if (!titles.has(index)) titles.set(index,[]);
+          ancestor=crypto.randomUUID();
+          titles.get(index).push({title:entry.title,original:true,id:ancestor,parent});
+        }
+      } catch { warn(name+' — destination de signet illisible.'); }
+      await visit(entry.items,ancestor);
+    }
+  }
+  try { await visit(await viewer.getOutline()); }
+  catch { warn(name+' — impossible de lire les signets.'); }
+  return titles;
+}
+function bookmarks(ordered) {
+  const result=[];
+  ordered.forEach((p,i)=>{
+    if (fileTitles && p.doc!==ordered[i-1]?.doc) result.push({i,title:p.doc.name.replace(/\.pdf$/i,''),file:true});
+    for (const item of p.titles || []) {
+      if (!item.original || keepOriginal) result.push({i,title:item.title,item});
+    }
+  });
+  return result;
+}
+function renderPanel() {
+  const panel=$('panel');
+  if (!panel) return;
+  for (const id of ['tiles','titles','outlines']) $(id).setAttribute('aria-pressed',String(id===panelMode));
+  panel.hidden = panelMode==='tiles';
+  list.hidden = !panel.hidden;
+  $('scale').hidden = !panel.hidden;
+  panel.replaceChildren();
+  if (panel.hidden) return;
+  function note(value) {
+    const line=document.createElement('p');
+    line.textContent=value;
+    panel.append(line);
+  }
+  function row(p,label,...actions) {
+    const line=document.createElement('div');
+    line.className='panel-row';
+    line.style.setProperty('--source',p.doc.color);
+    line.dataset.page=p.id;
+    line.classList.toggle('active',p.id===selected);
+    line.append(button(label,label,()=>select(p.id),busy),...actions);
+    panel.append(line);
+  }
+  if (panelMode==='titles') {
+    note('Chaque ligne représente un bloc de pages. Utilise les flèches pour déplacer le bloc entier.');
+    const blocks=[];
+    for (const p of pages) {
+      if (blocks.at(-1)?.[0].doc!==p.doc) blocks.push([]);
+      blocks.at(-1).push(p);
+    }
+    let start=1;
+    blocks.forEach((block,i)=>{
+      function swap(delta) {
+        snapshot();
+        [blocks[i],blocks[i+delta]]=[blocks[i+delta],blocks[i]];
+        pages=blocks.flat();
+        selected=block[0].id;
+        refreshEdit('Bloc déplacé.');
+      }
+      const range=block.length>1 ? start+'–'+(start+block.length-1) : start;
+      row(block[0],block[0].doc.name+' · p. '+range,
+        button('Sélectionner ce bloc','✓',()=>checkPages(block.map(p=>p.id)),busy),
+        button('Monter le bloc','↑',()=>swap(-1),busy || !i),
+        button('Descendre le bloc','↓',()=>swap(1),busy || i===blocks.length-1));
+      start+=block.length;
+    });
+    return;
+  }
+  function toggle(label,on,set) {
+    const wrap=document.createElement('label'), box=document.createElement('input');
+    box.type='checkbox'; box.checked=on; box.disabled=busy;
+    box.onchange=()=>{snapshot();set(box.checked);refreshEdit('Signets mis à jour.');};
+    wrap.append(box,label);panel.append(wrap);
+  }
+  toggle('Conserver les signets d’origine',keepOriginal,v=>keepOriginal=v);
+  toggle('Créer un signet par bloc',fileTitles,v=>fileTitles=v);
+  panel.append(button('Ajouter un signet','+ Ajouter un signet',()=>{
+    const title=prompt('Titre du signet pour la page active')?.trim();
+    if (!title) return;
+    snapshot();
+    pages=pages.map(p=>p.id===selected ? {...p,titles:[...p.titles,{title}]} : p);
+    refreshEdit('Signet ajouté.');
+  },busy || !selected));
+  note('Les signets suivent leur page dans le PDF exporté.');
+  for (const {i,title,item} of bookmarks(pages)) {
+    const remove=button('Supprimer le signet','×',()=>{
+      snapshot();
+      pages=pages.map((p,j)=>i===j ? {...p,titles:p.titles.filter(v=>v!==item)} : p);
+      refreshEdit('Signet supprimé.');
+    },busy);
+    row(pages[i],(i+1)+' · '+title,...(item?[remove]:[]));
+  }
+}
 function batchControls() {
+  if ($('all')) {
+    $('all').disabled=busy || !pages.length;
+    $('extract').disabled=busy || !marked.size;
+    $('extract').textContent=marked.size ? 'Extraire ('+marked.size+')' : 'Extraire';
+    $('sign').disabled=busy || !selected;
+  }
   $('batch').hidden = $('uncheck').hidden = !marked.size;
   $('batch').textContent = 'Retirer (' + marked.size + ')';
   for (const id of ['batch','uncheck','left','right']) $(id).disabled = busy || !pages.length;
   if ($('position')) $('position').disabled = busy || pages.length < 2;
   $('undo').disabled = busy || !historyStack.length;
 }
+const signature=signatureTool({
+  current:()=>pages.find(p=>p.id===selected),
+  checked:()=>[...marked], locked:()=>busy, warn, status:text,
+  edit(ids,stamp) {
+    if (busy || !ids.length) return;
+    snapshot();
+    pages=pages.map(p=>ids.includes(p.id) ? {...p,stamp} : p);
+    if (!ids.includes(selected)) select(ids[0]);
+    checkpoint();invalidateDownload();showPages();signature.show();
+    text(stamp ? 'Signature appliquée à '+ids.length+' page'+plural(ids.length)+'. Glisse pour déplacer ou utilise la poignée pour redimensionner.' : 'Signature retirée.');
+  },
+  forget(id) {
+    const clean=p=>p.stamp && p.stamp.asset.id!==id ? {...p,stamp:null} : p;
+    const changed=pages.some(p=>p.stamp && p.stamp.asset.id!==id);
+    pages=pages.map(clean);
+    for (const state of historyStack) state.pages=state.pages.map(clean);
+    if (changed) { invalidateDownload();checkpoint();showPages(); }
+    else if (downloadUrl) invalidateDownload();
+  }
+});
+function checkpoint() {
+  const stamps=pages.map(({stamp})=>{
+    if (!stamp || stamp.asset.id!==signature?.asset?.id) return null;
+    const {x,y,w,asset}=stamp;
+    return {x,y,w,id:asset.id};
+  });
+  draft.checkpoint(pages,selected,{keepOriginal,fileTitles,stamps});
+}
 function snapshot() {
-  historyStack.push({pages:pages.slice(), selected, checked:[...marked]});
+  historyStack.push({pages:pages.slice(), selected, checked:[...marked], keepOriginal, fileTitles});
   if (historyStack.length > 20) historyStack.shift();
 }
 function refreshEdit(message) {
   releaseUnused();
-  draft.checkpoint(pages,selected);
+  checkpoint();
   invalidateDownload();
   showPages();
   void showPreview();
@@ -75,6 +234,7 @@ function undo() {
   if (busy || !historyStack.length) return;
   const last = historyStack.pop();
   pages = last.pages;
+  ({keepOriginal,fileTitles}=last);
   selected = last.selected;
   marked.clear();
   last.checked.forEach(id => marked.add(id));
@@ -148,6 +308,10 @@ $('full').onclick = () => {
   $('full').setAttribute('aria-label',$('full').title);
 };
 document.addEventListener('keydown', e => {
+  if ($('signature')?.open) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='a' && !e.target.matches('input,textarea') && !busy) {
+    e.preventDefault(); checkPages(pages.map(p=>p.id)); return;
+  }
   if (e.key==='Escape' && document.body.classList.contains('expanded')) {
     e.preventDefault(); $('full').click(); return;
   }
@@ -157,7 +321,7 @@ document.addEventListener('keydown', e => {
   if (e.key==='ArrowLeft') step(-1);
 });
 let swipe;
-view.ontouchstart = e => {swipe = e.touches.length===1 && zoom===1 ? e.touches[0] : null;};
+view.ontouchstart = e => {swipe = !e.target.closest?.('#stamp') && e.touches.length===1 && zoom===1 ? e.touches[0] : null;};
 view.ontouchend = e => {
   if (!swipe) return;
   const end=e.changedTouches[0], dx=end.clientX-swipe.clientX;
@@ -167,6 +331,7 @@ view.ontouchend = e => {
 
 function controls() {
   batchControls();
+  renderPanel();
   if (!downloadUrl) $('size').textContent = pages.length ? '≈ '+formatSize(pages.reduce((n,p)=>n+p.doc.size/p.doc.viewer.numPages,0)) : '';
   updatePager();
   input.disabled = busy;
@@ -191,9 +356,13 @@ function showPages(focus) {
     const li = document.createElement('li'); li.dataset.id = p.id;
     li.classList.toggle('selected', p.id === selected);
     const name = `${p.doc.name} · p. ${p.index + 1}`;
-    const choose = button(`Page ${i + 1} : ${name}`, '', () => select(p.id), busy);
-    choose.title = name; choose.className = 'select'; choose.setAttribute('aria-pressed', String(p.id === selected));
-    const label = document.createElement('span'); label.className = 'label'; label.textContent = `${i + 1}. ${name}`;
+    const choose = button(`Page ${i + 1} : ${name}`, '', e => {
+      if (e.shiftKey) selectRange(p);
+      else anchor=p.id;
+      select(p.id);
+    }, busy);
+    choose.title = name+' · Maj + clic pour sélectionner une plage'; choose.className = 'select'; choose.setAttribute('aria-pressed', String(p.id === selected));
+    const label = document.createElement('span'); label.className = 'label'; label.textContent = (p.stamp?'✎ ':'')+`${i + 1}. ${name}`;
     if (p.thumb) {
       const img = new Image(); img.src = p.thumb; img.alt = ''; img.draggable=false;
       const sheet=document.createElement('span');
@@ -216,6 +385,7 @@ function showPages(focus) {
     const mark = document.createElement('input');
     mark.type='checkbox'; mark.className='mark'; mark.checked=marked.has(p.id); mark.disabled=busy;
     mark.setAttribute('aria-label','Sélectionner la page '+(i+1));
+    mark.onclick=e=>{if(e.shiftKey) selectRange(p);else anchor=p.id;};
     mark.onchange=()=>{if(mark.checked) marked.add(p.id); else marked.delete(p.id); batchControls();};
     moves.insertBefore(button('Tourner la page '+(i+1),'↻',()=>rotate(90,p.id),busy),moves.lastChild);
     li.append(choose, grip, mark, moves); frag.append(li);
@@ -259,7 +429,7 @@ function move(id, target, direction) {
   }
   selected=id;
   void showPreview();
-  draft.checkpoint(pages,selected);
+  checkpoint();
   invalidateDownload(); showPages({id, direction}); text(`Page déplacée à la position ${target + 1}.`);
 }
 function releaseUnused() {
@@ -282,6 +452,7 @@ function remove(id, batch=false) {
 function select(id) {
   selected = id;
   updatePager();
+  renderPanel();
   for (const row of list.children) {
     const on = Number(row.dataset.id) === id;
     row.classList.toggle('selected', on);
@@ -326,7 +497,7 @@ async function showPreview(refine=false) {
     await previewRender.promise.catch(() => {});
     if (seq !== previewSeq) return;
   }
-  if (!refine) { preview.hidden = true; preview.width = preview.height = 1; }
+  if (!refine) { if ($('stamp')) $('stamp').hidden=true; preview.hidden = true; preview.width = preview.height = 1; }
   const p = pages.find(x => x.id === selected);
   const caption = $('preview-caption');
   if (!p) { caption.textContent = 'Sélectionne une vignette pour agrandir la page.'; return; }
@@ -345,6 +516,7 @@ async function showPreview(refine=false) {
       previous.width = previous.height = 1;
     }
     preview.hidden = false; fitPreview(); if (!refine) view.scrollTo(0,0); caption.textContent = label;
+    signature?.show();
   } catch {
     if (seq === previewSeq) caption.textContent = `${label} · Aperçu non disponible`;
   } finally {
@@ -438,6 +610,7 @@ async function importFiles(files, saved) {
       const viewer = await task.promise;
       if (viewer.numPages !== size) throw new Error('le nombre de pages ne concorde pas');
       const doc = { bytes, digest, color:'hsl('+((205+sourceIndex++*137)%360)+' 74% 43%)', name: file.name, source, viewer, task, size: file.size };
+      const titles = await readTitles(viewer,file.name);
       if (saved) {
         if (digest) doc.bytes=null;
         doc.cacheId=saved.ids[documents.size];
@@ -448,7 +621,7 @@ async function importFiles(files, saved) {
       for (let i = 0; i < size; i++) {
         if (saved && !saved.order.some(([d,n])=>d===documents.size-1 && n===i)) continue;
         text('Lecture de '+file.name+' · page '+(i+1)+' / '+size);
-        const p = { id: nextId++, turn:0, index: i, doc };
+        const p = { id: nextId++, turn:0, index: i, doc, titles:titles.get(i)||[] };
         const canvas = document.createElement('canvas');
         try {
           if (oversized(source.getPage(i).node.Resources())) throw new Error();
@@ -468,11 +641,17 @@ async function importFiles(files, saved) {
   }
   if (saved) {
     const docs=[...documents];
-    pages=saved.order.map(([d,n,turn])=>{
+    keepOriginal=saved.keepOriginal ?? true;
+    fileTitles=saved.fileTitles ?? true;
+    pages=saved.order.map(([d,n,turn],i)=>{
       const p=pages.find(p=>p.doc===docs[d] && p.index===n);
       p.turn=turn;
+      const stamp=saved.stamps?.[i];
+      if (stamp && stamp.id===signature?.asset?.id) p.stamp={...stamp,asset:signature.asset};
+      if (saved.titles?.[i]) p.titles=saved.titles[i];
       return p;
     });
+    if (saved.stamps?.some((stamp,i)=>stamp && !pages[i].stamp)) warn('Signature mémorisée introuvable. Vérifie les pages avant l’export.');
     selected=pages[saved.active]?.id;
     $('filename').value=saved.filename;
   } else {
@@ -480,7 +659,7 @@ async function importFiles(files, saved) {
   }
   if (added) invalidateDownload();
   if (!selected) selected = pages[0]?.id ?? null;
-  draft.checkpoint(pages,selected);
+  checkpoint();
   void showPreview();
   text(`${added} page${plural(added)} ajoutée${plural(added)}.`.trim());
 }
@@ -513,24 +692,36 @@ function addBookmarks(out, ordered) {
   const ctx = out.context;
   const root = ctx.obj({Type:'Outlines'});
   const parent = ctx.register(root);
-  let previous, last, count = 0;
-  ordered.forEach(({doc}, i) => {
-    if (doc === ordered[i-1]?.doc) return;
-    const item = ctx.obj({
-      Title:globalThis.PDFLib.PDFHexString.fromText(doc.name.replace(/\.pdf$/i,'')),
-      Parent:parent, Dest:[out.getPage(i).ref, 'Fit']
-    });
-    const ref = ctx.register(item);
-    if (previous) {
-      previous.set(nameKey('Next'), ref);
-      item.set(nameKey('Prev'), last);
-    } else root.set(nameKey('First'), ref);
-    previous = item;
-    last = ref;
-    count++;
-  });
-  root.set(nameKey('Last'), last);
-  root.set(nameKey('Count'), ctx.obj(count));
+  const nodes=bookmarks(ordered).map(b=>({...b,children:[]}));
+  const byId=new Map(nodes.filter(b=>b.item?.id).map(b=>[b.item.id,b]));
+  const roots=[];
+  for (const node of nodes) {
+    const ancestor=byId.get(node.item?.parent);
+    (ancestor?.children || roots).push(node);
+  }
+  function append(container,parentRef,list) {
+    let previous, last, count=0;
+    for (const {i,title,children} of list) {
+      const item=ctx.obj({
+        Title:globalThis.PDFLib.PDFHexString.fromText(title),
+        Parent:parentRef, Dest:[out.getPage(i).ref, 'Fit']
+      });
+      const ref=ctx.register(item);
+      if (previous) {
+        previous.set(nameKey('Next'),ref);
+        item.set(nameKey('Prev'),last);
+      } else container.set(nameKey('First'),ref);
+      previous=item;
+      last=ref;
+      count+=1+append(item,ref,children);
+    }
+    if (count) {
+      container.set(nameKey('Last'),last);
+      container.set(nameKey('Count'),ctx.obj(count));
+    }
+    return count;
+  }
+  if (!append(root,parent,roots)) return;
   out.catalog.set(nameKey('Outlines'), parent);
 }
 // Copier le catalogue avec les pages pour partager les mêmes références de calques.
@@ -559,17 +750,18 @@ async function copyWithLayers(out, source, indices, layers) {
   layers.off.push(...groups.filter(ref=>disabled.includes(ref) || (hidden && !enabled.includes(ref))));
   return copies;
 }
-async function exportPDF() {
-  if (busy || !pages.length) return;
-  const ordered = pages.slice();
-  const basename = $('filename').value.trim().replace(/\.pdf$/i,'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/g,'') || 'PDF-combine';
+$('extract')?.addEventListener('click',()=>exportPDF(true));
+async function exportPDF(extract=false) {
+  if (busy || !pages.length || (extract && !marked.size)) return;
+  const ordered = extract ? pages.filter(p=>marked.has(p.id)) : pages.slice();
+  const basename = ($('filename').value.trim().replace(/\.pdf$/i,'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/g,'') || 'PDF-combine') + (extract ? '-selection' : '');
   busy = true;
   try {
     showPages(); invalidateDownload(); text('Assemblage du PDF…');
     const out = await PDFDocument.create();
     const layers = {all:[], off:[]};
     // Une seule copie par source conserve les ressources partagées.
-    const groups = new Map(), copies = new Map();
+    const groups = new Map(), copies = new Map(), images = new Map();
     for (const p of ordered) {
       if (!groups.has(p.doc)) groups.set(p.doc, []);
       groups.get(p.doc).push(p);
@@ -582,6 +774,7 @@ async function exportPDF() {
       const page = copies.get(p);
       if (p.turn) page.setRotation(globalThis.PDFLib.degrees((page.getRotation().angle+p.turn)%360));
       keepStaticAnnotations(page);
+      await drawSignature(out,page,p,images);
       out.addPage(page);
     }
     out.setTitle(basename);
@@ -596,7 +789,7 @@ async function exportPDF() {
     $('open-pdf').href = downloadUrl;
     $('size').textContent = formatSize(bytes.length);
     download.click();
-    draft.exported();
+    if (!extract) draft.exported();
     text(`PDF prêt : ${ordered.length} page${plural(ordered.length)}. Si le téléchargement ne démarre pas, utilise « Télécharger à nouveau ».`);
   } catch (err) {
     text(`Impossible de créer le PDF : ${err.message || 'erreur de lecture'}.`);
@@ -653,19 +846,22 @@ for (const type of ['dragover','drop']) document.addEventListener(type, e => { i
   if (type === 'drop') void addFiles([...e.dataTransfer.files]); });
 clear.addEventListener('click', () => {
   historyStack.length=0; marked.clear();
+  anchor=null; keepOriginal=fileTitles=true;
+  signature?.cancel();
   draft.discard();
   $('dismiss').click();
   selected = null; pages = []; invalidateDownload(); void showPreview();
   for (const doc of documents) release(doc);
   showPages(); input.focus(); text('Tous les PDF ont été retirés de l’outil.');
 });
-$('filename').addEventListener('input', ()=>{invalidateDownload();draft.checkpoint(pages,selected);});
+$('filename').addEventListener('input', ()=>{invalidateDownload();checkpoint();});
 save.addEventListener('click', () => void exportPDF());
 async function boot() {
   if (!$("draft")) {showPages();return;}
   busy=true;
   showPages();
   try {
+    await signature?.restore();
     const saved=await draft.restore();
     busy=false;
     if (saved) {

@@ -2,6 +2,9 @@
   const link = document.getElementById('combine-pdf-link');
   const dialog = document.getElementById('fusion-pdf-dialog');
   const frame = document.getElementById('fusion-pdf-frame');
+  Object.assign(dialog.style, {
+    width:'100vw', height:'100dvh', maxHeight:'none', margin:'0', borderRadius:'0'
+  });
   const flag='erap.open.'+location.pathname;
   const home=document.getElementById('mode-screen');
   function reopen() {
@@ -24,6 +27,7 @@
   reopen();
   dialog.addEventListener('close', () => {
     try {sessionStorage.removeItem(flag);} catch {}
+    frame.contentWindow?.dispatchEvent(new Event('erap-close'));
     link.focus();
   });
   for (const id of ['mode-logout', 'logout-btn']) {
