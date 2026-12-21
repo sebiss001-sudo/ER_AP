@@ -312,7 +312,20 @@ async function addFiles(files, saved=null) {
     for (const file of files) warn(file.name + ' — fichier non ajouté. Une opération est en cours. Réessaie ensuite.');
     return;
   }
-  busy = true; showPages();
+  busy = true;
+  try {
+    showPages();
+    await importFiles(files, saved);
+  } catch (error) {
+    if (saved) throw error;
+    draft.failed();
+    warn('Importation interrompue. Vérifie les pages ajoutées.');
+  } finally {
+    busy = false;
+    showPages();
+  }
+}
+async function importFiles(files, saved) {
   if (!saved) draft.saving();
 
   historyStack.length=0;
@@ -384,7 +397,7 @@ async function addFiles(files, saved=null) {
   if (added) invalidateDownload();
   if (!selected) selected = pages[0]?.id ?? null;
   draft.checkpoint(pages,selected);
-  busy = false; showPages(); void showPreview();
+  void showPreview();
   text(`${added} page${plural(added)} ajoutée${plural(added)}.`.trim());
 }
 
@@ -404,8 +417,9 @@ async function exportPDF() {
   if (busy || !pages.length) return;
   const ordered = pages.slice();
   const basename = $('filename').value.trim().replace(/\.pdf$/i,'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/g,'') || 'PDF-combine';
-  busy = true; showPages(); invalidateDownload(); text('Assemblage du PDF…');
+  busy = true;
   try {
+    showPages(); invalidateDownload(); text('Assemblage du PDF…');
     const out = await PDFDocument.create();
     for (let i = 0; i < ordered.length;) {
       const { doc } = ordered[i];
