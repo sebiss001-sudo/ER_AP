@@ -223,7 +223,7 @@ async function run() {
       if (route.request().url().includes('msal-browser')) {
         // Serve the same MSAL URL and bypass SRI only in this fictional fixture by
         // replacing the parent script tag below. No Microsoft or Graph calls.
-        await route.fulfill({contentType:'text/javascript',body:'globalThis.msal={PublicClientApplication:class { handleRedirectPromise(){return Promise.resolve(null)} getActiveAccount(){return {username:"fixture@example.invalid"}} setActiveAccount(){} }};'});
+        await route.fulfill({contentType:'text/javascript',body:'globalThis.msal={PublicClientApplication:class { handleRedirectPromise(){return Promise.resolve(null)} getActiveAccount(){if(this.read)throw Error("Compte indisponible");this.read=true;return {username:"fixture@example.invalid"}} setActiveAccount(){} }};'});
       } else if (route.request().url().includes('tailwind')) {
         await route.fulfill({contentType:'text/javascript',body:'document.head.insertAdjacentHTML("beforeend","<style>.hidden{display:none}.fixed{position:fixed}.inset-0{inset:0}.z-40{z-index:40}.z-50{z-index:50}</style>");'});
       } else await route.fulfill({status:200,body:''});
@@ -240,6 +240,7 @@ async function run() {
     assert.equal(await page.locator('[data-mode-btn=work]').count(),0);
     await entry.click();
     const frame = page.frameLocator('#fusion-pdf-frame');
+    assert.equal(await page.locator('#fusion-pdf-frame').getAttribute('data-owner'),'demo');
     const input = frame.locator('#files:enabled');
     const downloadButton = frame.getByRole('button',{name:'Enregistrer sous'});
     await frame.getByRole('heading',{name:'Combiner des PDF'}).waitFor();
