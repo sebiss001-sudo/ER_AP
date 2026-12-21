@@ -5,11 +5,11 @@ const root = new URL('./vendor/pdf-fusion/', import.meta.url);
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', root).href;
 const { PDFDocument, PDFName, PDFArray, PDFDict } = globalThis.PDFLib;
 const $ = id => document.getElementById(id);
-const list = $('pages'), input = $('files'), preview = $('preview'), save = $('save'), clear = $('clear'), download = $('download');
+const list = $('pages'), input = $('files'), save = $('save'), clear = $('clear'), download = $('download');
 const MAX_BYTES = 80 * 1024 * 1024, MAX_PAGES = 200;
 const documents = new Set();
 let pages = [], selected = null, nextId = 1, busy = false, dragging = null;
-let previewSeq = 0, previewRender, downloadUrl;
+let preview = $('preview'), previewSeq = 0, previewRender, downloadUrl;
 const text = value => $('status').textContent = value;
 const plural = n => n > 1 ? 's' : '';
 const nameKey = x => PDFName.of(x);
@@ -333,13 +333,22 @@ async function showPreview(refine=false) {
   const label = `${p.doc.name} · page ${p.index + 1}`;
   if (p.warning) { caption.textContent = label + ' · ' + p.warning; return; }
   caption.textContent = `${label} · Chargement…`;
+  // Au zoom, garder le rendu visible jusqu’à la fin du nouveau dessin.
+  const target = refine && !preview.hidden ? preview.cloneNode(false) : preview;
   try {
-    await renderPage(p, preview, Math.min(6000,1350*zoom*devicePixelRatio), seq);
+    await renderPage(p, target, Math.min(6000,1350*zoom*devicePixelRatio), seq);
     if (seq !== previewSeq) return;
+    if (target !== preview) {
+      const previous = preview;
+      previous.replaceWith(target);
+      preview = target;
+      previous.width = previous.height = 1;
+    }
     preview.hidden = false; fitPreview(); if (!refine) view.scrollTo(0,0); caption.textContent = label;
   } catch {
     if (seq === previewSeq) caption.textContent = `${label} · Aperçu non disponible`;
   } finally {
+    if (refine && target !== preview) target.width = target.height = 1;
     if (seq === previewSeq) previewRender = null;
   }
 }

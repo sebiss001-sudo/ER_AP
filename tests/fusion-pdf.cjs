@@ -118,6 +118,28 @@ async function scenarios(browser, base) {
     const off = props.lookup(PDFName.of('D')).lookup(PDFName.of('OFF'));
     assert.equal(off.get(0),output.getPage(1).node.Resources().lookup(PDFName.of('Properties')).get(PDFName.of('Structure')));
   });
+  await scenario('04-continuite', async ({page,input,a})=>{
+    const plan = await PDFDocument.create();
+    plan.addPage([500,500]).drawRectangle({x:0,y:0,width:500,height:500});
+    await input.setInputFiles([{...a,buffer:Buffer.from(await plan.save())}]);
+    await page.locator('#preview:visible').waitFor();
+    const during = await page.evaluate(()=>new Promise(resolve=>{
+      const proto = HTMLCanvasElement.prototype;
+      const width = Object.getOwnPropertyDescriptor(proto,'width');
+      // Observer le canevas visible quand le nouveau rendu vient d’être dimensionné.
+      Object.defineProperty(proto,'width',{...width,set(value){
+        width.set.call(this,value);
+        if (value<=1350) return;
+        Object.defineProperty(proto,'width',width);
+        const visible = document.querySelector('#preview');
+        resolve([visible.width,visible.getContext('2d').getImageData(50,50,1,1).data[3]]);
+      }});
+      document.querySelector('#plus').click();
+      setTimeout(()=>resolve(null),5000);
+    }));
+    assert.deepEqual(during,[1350,255]);
+    await page.waitForFunction(()=>document.querySelector('#preview').width>1350);
+  });
   for (const touch of [false,true]) await scenario('04-zoom-'+(touch?'tactile':'bureau'), async ({page,frame,input,a})=>{
     const plan = await PDFDocument.create();
     plan.addPage([2592,3456]).drawText('2 mm', {size:5.67,x:250,y:450});
