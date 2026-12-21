@@ -193,6 +193,17 @@ async function scenarios(browser, base) {
     await page.locator('#right').click();
     assert.ok(await guarded());
   }, {quota:true});
+  await scenario('13-progression', async ({page,frame,input,a,b,form})=>{
+    await page.evaluate(()=>{
+      window.steps=[];
+      const target=document.querySelector('#status');
+      new MutationObserver(()=>steps.push(target.textContent)).observe(target,{childList:true});
+    });
+    await input.setInputFiles([a,b]);
+    await frame.getByText('3 pages',{exact:true}).waitFor();
+    await frame.getByRole('button',{name:'Monter la page 3'}).click();
+    assert.ok(await page.evaluate(()=>steps.some(t=>t.includes('A.pdf') && t.includes('page 1 / 2'))));
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
