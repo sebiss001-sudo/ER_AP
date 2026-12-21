@@ -303,38 +303,42 @@ function oversized(resources, seen = new Set()) {
   }
   return false;
 }
-async function renderPage(p, canvas, max, onRender) {
+async function renderPage(p, canvas, max, seq) {
   const page = await p.doc.viewer.getPage(p.index + 1);
+  if (seq !== undefined && seq !== previewSeq) return;
+  const limit = navigator.maxTouchPoints > 0 ? 8000000 : 16000000;
   const base = page.getViewport({scale: 1});
   const viewport = page.getViewport({rotation:(page.rotate+p.turn)%360, scale: Math.min(
-    max / Math.max(base.width, base.height), Math.sqrt(23985000 / (base.width * base.height)))});
-  canvas.width = Math.max(1, Math.ceil(viewport.width));
-  canvas.height = Math.max(1, Math.ceil(viewport.height));
+    max / Math.max(base.width, base.height), Math.sqrt(limit / (base.width * base.height)))});
+  canvas.width = 1;
+  canvas.height = Math.max(1, Math.floor(viewport.height));
+  canvas.width = Math.max(1, Math.floor(viewport.width));
   const task = page.render({canvas, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE});
-  onRender?.(task); await task.promise;
+  if (seq !== undefined) previewRender = task;
+  await task.promise;
 }
 async function showPreview(refine=false) {
   clearTimeout(zoomTimer);
   const seq = ++previewSeq;
-  previewRender?.cancel();
+  if (previewRender) {
+    previewRender.cancel();
+    await previewRender.promise.catch(() => {});
+    if (seq !== previewSeq) return;
+  }
   if (!refine) { preview.hidden = true; preview.width = preview.height = 1; }
   const p = pages.find(x => x.id === selected);
   const caption = $('preview-caption');
   if (!p) { caption.textContent = 'Sélectionne une vignette pour agrandir la page.'; return; }
   const label = `${p.doc.name} · page ${p.index + 1}`;
-  const canvas = document.createElement('canvas');
   if (p.warning) { caption.textContent = label + ' · ' + p.warning; return; }
   caption.textContent = `${label} · Chargement…`;
   try {
-    await renderPage(p, canvas, Math.min(6000,1350*zoom*devicePixelRatio), task => { if (seq === previewSeq) previewRender = task; else task.cancel(); });
+    await renderPage(p, preview, Math.min(6000,1350*zoom*devicePixelRatio), seq);
     if (seq !== previewSeq) return;
-    preview.width = canvas.width; preview.height = canvas.height;
-    preview.getContext('2d').drawImage(canvas, 0, 0);
     preview.hidden = false; fitPreview(); if (!refine) view.scrollTo(0,0); caption.textContent = label;
   } catch {
     if (seq === previewSeq) caption.textContent = `${label} · Aperçu non disponible`;
   } finally {
-    canvas.width = canvas.height = 1;
     if (seq === previewSeq) previewRender = null;
   }
 }

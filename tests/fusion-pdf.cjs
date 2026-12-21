@@ -101,15 +101,17 @@ async function scenarios(browser, base) {
     const off = props.lookup(PDFName.of('D')).lookup(PDFName.of('OFF'));
     assert.equal(off.get(0),output.getPage(1).node.Resources().lookup(PDFName.of('Properties')).get(PDFName.of('Structure')));
   });
-  await scenario('04-zoom', async ({page,frame,input,a,b,form})=>{
+  for (const touch of [false,true]) await scenario('04-zoom-'+(touch?'tactile':'bureau'), async ({page,frame,input,a})=>{
     const plan = await PDFDocument.create();
     plan.addPage([2592,3456]).drawText('2 mm', {size:5.67,x:250,y:450});
     await input.setInputFiles([{...a,buffer:Buffer.from(await plan.save())}]);
     await frame.locator('#preview:visible').waitFor();
     await frame.locator('#plus').evaluate(btn=>{for(let i=0;i<12;i++)btn.click();});
-    await frame.locator('#preview[height="5400"]').waitFor({timeout:5000});
-    assert.equal(await frame.locator('#preview').getAttribute('width'),'4050');
-  });
+    await page.waitForFunction(()=>document.querySelector('#preview').height>2000);
+    const pixels = await page.locator('#preview').evaluate(c=>c.width*c.height);
+    const limit = touch ? 8000000 : 16000000;
+    assert.ok(pixels<=limit && pixels>limit*0.95, String(pixels));
+  }, {touch});
   await scenario('06-historique', async ({page,frame,input,a,b,form})=>{
     await input.setInputFiles(a);
     await frame.getByRole('button',{name:'Retirer la page 1'}).click();
