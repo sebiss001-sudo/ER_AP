@@ -116,8 +116,14 @@ async function run() {
     assert.equal(await downloadButton.isDisabled(),true);
     const phone = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     await phone.goto(base + '/fusion-pdf.html');
+    await phone.evaluate(()=>{
+      window.steps=[];
+      const target=document.querySelector('#status');
+      new MutationObserver(()=>steps.push(target.textContent)).observe(target,{childList:true});
+    });
     await phone.locator('#files:enabled').setInputFiles([a,b]);
     await phone.getByText('3 pages',{exact:true}).waitFor();
+    assert.ok(await phone.evaluate(()=>steps.some(t=>t.includes('A.pdf') && t.includes('page 1 / 2'))));
     await phone.getByRole('button',{name:'Monter la page 3'}).tap();
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);

@@ -351,6 +351,7 @@ async function addFiles(files, saved=null) {
       documents.add(doc); totalSize += file.size; task = null;
       for (let i = 0; i < size; i++) {
         if (saved && !saved.order.some(([d,n])=>d===documents.size-1 && n===i)) continue;
+        text('Lecture de '+file.name+' · page '+(i+1)+' / '+size);
         const p = { id: nextId++, turn:0, index: i, doc };
         const canvas = document.createElement('canvas');
         try {
