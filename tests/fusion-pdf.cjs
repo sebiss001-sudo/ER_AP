@@ -107,6 +107,10 @@ async function run() {
     await keep(page.getByRole('dialog'),false);
     await entry.click();
     assert.equal(await frame.locator('#count').innerText(),'2 pages');
+    await page.reload();
+    await frame.locator('#save:enabled').waitFor();
+    assert.equal(await frame.locator('#count').innerText(),'2 pages');
+    assert.equal(await frame.locator('#filename').inputValue(),'Reçus fictifs');
     await frame.getByRole('button',{name:'Tout retirer'}).click();
     assert.equal(await frame.locator('#count').innerText(),'0 page');
     assert.equal(await downloadButton.isDisabled(),true);

@@ -44,3 +44,9 @@ Le mode **Taxes Incluses (QC)** calcule la TPS et la TVQ. Le mode **Taxes Inclus
 ## Tests locaux
 
 Avec Python, Playwright, PyMuPDF et Pillow, lancer `python tests/desktop.py` et `python tests/editor.py`. Définir `ENGINE=firefox` ou `ENGINE=webkit` pour les moteurs Playwright installés, ou `CHROMIUM=/chemin/vers/brave` pour Brave. Les essais utilisent des documents fictifs et une connexion simulée. Le test de presse-papiers natif `python tests/collage.py` utilise un navigateur Chromium isolé et remplace son presse-papiers. Autres tests avec `python tests/regression.py` et `CHROMIUM=/usr/bin/chromium node tests/fusion-pdf.cjs` avec playwright-core installé.
+
+## Récupération de l’assemblage PDF
+
+Après affichage de « Brouillon local sauvegardé », actualiser le même onglet restaure les pages, leur ordre, les rotations et le nom du PDF. Les sources sont chiffrées avec AES-GCM dans IndexedDB. La clé, les noms et la disposition sont dans sessionStorage. Ce mécanisme ne protège pas contre un script malveillant de même origine ou une personne utilisant la session ouverte. Le brouillon expire 24 h après le premier import encore présent. Les fichiers chiffrés expirés sont nettoyés au prochain démarrage de l’outil. Tout retirer et la déconnexion dans cet onglet retirent la clé de récupération. Le téléchargement conserve le brouillon.
+
+Ne comptez pas sur la récupération après fermeture, en cas de stockage bloqué ou pendant un import. L’historique Annuler ne survit pas au rafraîchissement. Le formulaire de dépenses et les exemples préchargés de demo/ sont exclus. Exécuter python tests/reprise.py dans les mêmes conditions que tests/editor.py.

@@ -1,3 +1,4 @@
+import * as draft from './draft.mjs';
 import * as pdfjs from './vendor/pdf-fusion/pdf.min.mjs';
 
 const root = new URL('./vendor/pdf-fusion/', import.meta.url);
@@ -62,6 +63,7 @@ function snapshot() {
   if (historyStack.length > 20) historyStack.shift();
 }
 function refreshEdit(message) {
+  draft.checkpoint(pages,selected);
   invalidateDownload();
   showPages();
   void showPreview();
@@ -229,6 +231,7 @@ function move(id, target, direction) {
   }
   selected=id;
   void showPreview();
+  draft.checkpoint(pages,selected);
   invalidateDownload(); showPages({id, direction}); text(`Page déplacée à la position ${target + 1}.`);
 }
 function release(doc) { documents.delete(doc); void doc.task.destroy().catch(() => {}); }
@@ -303,13 +306,14 @@ async function showPreview() {
   }
 }
 
-async function addFiles(files) {
+async function addFiles(files, saved=null) {
   if (!files.length) return;
   if (busy) {
     for (const file of files) warn(file.name + ' — fichier non ajouté. Une opération est en cours. Réessaie ensuite.');
     return;
   }
   busy = true; showPages();
+  if (!saved) draft.saving();
 
   historyStack.length=0;
   for (const doc of documents) if (!pages.some(p=>p.doc===doc)) release(doc);
@@ -329,7 +333,7 @@ async function addFiles(files) {
       catch (e) { throw new Error(e?.name === 'EncryptedPDFError' || /encrypt/i.test(e?.message ?? '') ? 'le PDF est protégé; utilise une copie non protégée' : 'le PDF est illisible ou endommagé'); }
       const size = source.getPageCount();
       if (!size) throw new Error('ce PDF ne contient aucune page');
-      if (size + pages.length > MAX_PAGES) throw new Error('la limite est de 200 pages au total');
+      if (size > MAX_PAGES || (!saved && size + pages.length > MAX_PAGES)) throw new Error('la limite est de 200 pages au total');
       if (source.catalog.getAcroForm() && (source.getForm().hasXFA() || source.getForm().getFields().length)) throw new Error('les formulaires PDF et signatures numériques ne sont pas pris en charge');
       task = pdfjs.getDocument({
         data: bytes.slice(), enableXfa: false, isEvalSupported: false, stopAtErrors: true,
@@ -340,8 +344,13 @@ async function addFiles(files) {
       const viewer = await task.promise;
       if (viewer.numPages !== size) throw new Error('le nombre de pages ne concorde pas');
       const doc = { bytes, color:'hsl('+((205+sourceIndex++*137)%360)+' 74% 43%)', name: file.name, source, viewer, task, size: file.size };
+      if (saved) {
+        doc.cacheId=saved.ids[documents.size];
+        doc.expiry=saved.expiry;
+      }
       documents.add(doc); totalSize += file.size; task = null;
       for (let i = 0; i < size; i++) {
+        if (saved && !saved.order.some(([d,n])=>d===documents.size-1 && n===i)) continue;
         const p = { id: nextId++, turn:0, index: i, doc };
         const canvas = document.createElement('canvas');
         try {
@@ -355,12 +364,26 @@ async function addFiles(files) {
         pages.push(p); added++;
       }
     } catch (err) {
+      if (saved) throw err;
       warn(`${file.name} : ${err.message || 'impossible d’ouvrir le PDF'}.`);
       if (task) await task.destroy().catch(() => {});
     }
   }
+  if (saved) {
+    const docs=[...documents];
+    pages=saved.order.map(([d,n,turn])=>{
+      const p=pages.find(p=>p.doc===docs[d] && p.index===n);
+      p.turn=turn;
+      return p;
+    });
+    selected=pages[saved.active]?.id;
+    $('filename').value=saved.filename;
+  } else {
+    try {await draft.cache(documents);} catch {draft.failed();}
+  }
   if (added) invalidateDownload();
   if (!selected) selected = pages[0]?.id ?? null;
+  draft.checkpoint(pages,selected);
   busy = false; showPages(); void showPreview();
   text(`${added} page${plural(added)} ajoutée${plural(added)}.`.trim());
 }
@@ -459,11 +482,33 @@ for (const type of ['dragover','drop']) document.addEventListener(type, e => { i
   if (type === 'drop') void addFiles([...e.dataTransfer.files]); });
 clear.addEventListener('click', () => {
   historyStack.length=0; marked.clear();
+  draft.discard();
   $('dismiss').click();
   selected = null; pages = []; invalidateDownload(); void showPreview();
   for (const doc of documents) release(doc);
   showPages(); input.focus(); text('Tous les PDF ont été retirés de l’outil.');
 });
-$('filename').addEventListener('input', invalidateDownload);
+$('filename').addEventListener('input', ()=>{invalidateDownload();draft.checkpoint(pages,selected);});
 save.addEventListener('click', () => void exportPDF());
-showPages();
+async function boot() {
+  if (!$("draft")) {showPages();return;}
+  busy=true;
+  showPages();
+  try {
+    const saved=await draft.restore();
+    busy=false;
+    if (saved) {
+      await addFiles(saved.files,saved);
+      text('Brouillon restauré après actualisation.');
+    }
+  } catch {
+    busy=false;
+    pages=[]; selected=null;
+    for (const doc of documents) release(doc);
+    draft.failed();
+    warn('Stockage local inaccessible ou brouillon illisible. Vérifie les documents avant de continuer.');
+  }
+  showPages();
+}
+window.addEventListener('erap-logout',draft.discard);
+void boot();
