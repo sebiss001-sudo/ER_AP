@@ -69,6 +69,14 @@ async function run() {
     await frame.getByRole('heading',{name:'Combiner des PDF'}).waitFor();
     assert.equal(await downloadButton.isDisabled(),true);
     const [a,b,form] = await Promise.all([file('A.pdf',[301,302]),file('B.pdf',[401]),file('Formulaire.pdf',[450],true)]);
+    const {PDFName,PDFString} = require('../vendor/pdf-fusion/pdf-lib.min.js');
+    const nav = await PDFDocument.load(b.buffer);
+    const uri = 'https://example.invalid/plan';
+    nav.getPage(0).node.set(PDFName.of('Annots'),nav.context.obj([
+      {Type:'Annot',Subtype:'Link',Rect:[0,0,80,20],A:{S:'URI',URI:PDFString.of(uri)}},
+      {Type:'Annot',Subtype:'Link',Rect:[0,0,80,20],Dest:[nav.getPage(0).ref,'Fit']}
+    ]));
+    b.buffer = Buffer.from(await nav.save());
     await input.setInputFiles([a,b,form,{name:'Invalide.pdf',mimeType:'application/pdf',buffer:Buffer.from('pas un PDF')}]);
     await frame.getByText('3 pages',{exact:true}).waitFor();
     await frame.getByText(/Formulaire.pdf.*formulaires/).waitFor();
@@ -96,6 +104,15 @@ async function run() {
     assert.equal(download.suggestedFilename(),'Reçus fictifs.pdf');
     const output = await PDFDocument.load(await fs.readFile(await download.path()));
     assert.deepEqual(output.getPages().map(p=>p.getWidth()),[401,301,302]);
+    assert.equal(output.getTitle(),'Reçus fictifs');
+    const lookup = (obj,key)=>obj.lookup(PDFName.of(key));
+    const tree = lookup(output.catalog,'Outlines');
+    assert.equal(lookup(tree,'Count').asNumber(),2);
+    assert.equal(lookup(lookup(tree,'First'),'Title').decodeText(),'B');
+    assert.equal(lookup(lookup(tree,'Last'),'Dest').get(0),output.getPage(1).ref);
+    const links = output.getPage(0).node.Annots();
+    assert.equal(links.size(),1);
+    assert.equal(lookup(lookup(links.lookup(0),'A'),'URI').decodeText(),uri);
     assert.equal(output.getPage(2).getRotation().angle,90);
 
     await frame.locator('#save:enabled').waitFor();
