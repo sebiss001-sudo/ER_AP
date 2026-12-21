@@ -121,6 +121,13 @@ async function run() {
     await phone.getByRole('button',{name:'Monter la page 3'}).tap();
     assert.match(await phone.locator('#pages li').nth(1).innerText(),/B.pdf/);
     assert.equal(await phone.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth),true);
+    await phone.evaluate(()=>{
+      const list=document.querySelector('#pages');
+      list.replaceChildren=()=>{delete list.replaceChildren; throw Error('Interruption fictive');};
+    });
+    await phone.locator('#save').click();
+    assert.equal(await phone.locator('#save').isEnabled(),true);
+    assert.match(await phone.locator('#status').innerText(),/Impossible de créer/);
     await phone.close();
     assert.deepEqual(errors,[]);
     assert.ok(toolTraffic.length >= 4);
