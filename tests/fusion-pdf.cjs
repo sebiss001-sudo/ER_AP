@@ -69,6 +69,7 @@ async function run() {
     await frame.getByRole('heading',{name:'Combiner des PDF'}).waitFor();
     assert.equal(await downloadButton.isDisabled(),true);
     const [a,b,form] = await Promise.all([file('A.pdf',[301,302]),file('B.pdf',[401]),file('Formulaire.pdf',[450],true)]);
+    assert.match(await frame.locator('#status').innerText(),/80 Mio/);
     await input.setInputFiles([a,b,form,{name:'Invalide.pdf',mimeType:'application/pdf',buffer:Buffer.from('pas un PDF')}]);
     await frame.getByText('3 pages',{exact:true}).waitFor();
     await frame.getByText(/Formulaire.pdf.*formulaires/).waitFor();
