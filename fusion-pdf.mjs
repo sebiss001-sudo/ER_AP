@@ -366,7 +366,7 @@ async function importFiles(files, saved) {
   for (const file of files) {
     let task;
     try {
-      if (file.size + totalSize > MAX_BYTES) throw new Error('la limite est de 80 Mo au total');
+      if (file.size + totalSize > MAX_BYTES) throw new Error('la limite est de 80 Mio au total');
       if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('ce fichier n’est pas un PDF');
       text(`Lecture de ${file.name}…`);
       const bytes = new Uint8Array(await file.arrayBuffer());
