@@ -204,6 +204,20 @@ async function scenarios(browser, base) {
     await frame.getByRole('button',{name:'Monter la page 3'}).click();
     assert.ok(await page.evaluate(()=>steps.some(t=>t.includes('A.pdf') && t.includes('page 1 / 2'))));
   });
+  await scenario('15-memoire', async ({page,frame,input,a,b,form})=>{
+    await input.setInputFiles([a,b]);
+    await frame.getByText('3 pages',{exact:true}).waitFor();
+    await frame.getByRole('button',{name:'Monter la page 3'}).click();
+    const released = await page.evaluate(async bytes=>{
+      const draft = await import('./draft.mjs');
+      const doc = {bytes:new Uint8Array(bytes),digest:true};
+      await draft.cache([doc]);
+      return doc.bytes===null;
+    }, Array.from(b.buffer));
+    assert.ok(released);
+    await page.locator('#files:enabled').setInputFiles(b);
+    await page.getByText(/contenu identique/).waitFor();
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
