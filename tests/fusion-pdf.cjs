@@ -180,6 +180,19 @@ async function scenarios(browser, base) {
     assert.equal(await page.locator('#save').isEnabled(),true);
     assert.match(await page.locator('#status').innerText(),/Impossible de créer/);
   });
+  await scenario('11-quitter', async ({page,frame,input,a,b,form})=>{
+    await input.setInputFiles([a,b]);
+    await frame.getByText('3 pages',{exact:true}).waitFor();
+    await frame.getByRole('button',{name:'Monter la page 3'}).click();
+    const guarded = ()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+    assert.ok(await guarded());
+    const received = page.waitForEvent('download');
+    await page.locator('#save').click();
+    assert.equal(await (await received).failure(),null);
+    assert.equal(await guarded(),false);
+    await page.locator('#right').click();
+    assert.ok(await guarded());
+  }, {quota:true});
 }
 async function run() {
   const server = http.createServer(async (req,res) => {

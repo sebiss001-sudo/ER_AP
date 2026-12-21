@@ -558,6 +558,7 @@ async function exportPDF() {
     $('open-pdf').href = downloadUrl;
     $('size').textContent = formatSize(bytes.length);
     download.click();
+    draft.exported();
     text(`PDF prêt : ${ordered.length} page${plural(ordered.length)}. Si le téléchargement ne démarre pas, utilise « Télécharger à nouveau ».`);
   } catch (err) {
     text(`Impossible de créer le PDF : ${err.message || 'erreur de lecture'}.`);
