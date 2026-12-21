@@ -69,6 +69,13 @@ async function run() {
     await frame.getByRole('heading',{name:'Combiner des PDF'}).waitFor();
     assert.equal(await downloadButton.isDisabled(),true);
     const [a,b,form] = await Promise.all([file('A.pdf',[301,302]),file('B.pdf',[401]),file('Formulaire.pdf',[450],true)]);
+    const {PDFName, PDFString} = require('../vendor/pdf-fusion/pdf-lib.min.js');
+    const layerDoc = await PDFDocument.load(a.buffer);
+    const ctx = layerDoc.context;
+    const layer = ctx.register(ctx.obj({Type:'OCG',Name:PDFString.of('Structure')}));
+    layerDoc.catalog.set(PDFName.of('OCProperties'),ctx.obj({OCGs:[layer],D:{OFF:[layer]}}));
+    layerDoc.getPage(0).node.Resources().set(PDFName.of('Properties'),ctx.obj({Structure:layer}));
+    a.buffer = Buffer.from(await layerDoc.save());
     await input.setInputFiles([a,b,form,{name:'Invalide.pdf',mimeType:'application/pdf',buffer:Buffer.from('pas un PDF')}]);
     await frame.getByText('3 pages',{exact:true}).waitFor();
     await frame.getByText(/Formulaire.pdf.*formulaires/).waitFor();
@@ -96,6 +103,10 @@ async function run() {
     assert.equal(download.suggestedFilename(),'Reçus fictifs.pdf');
     const output = await PDFDocument.load(await fs.readFile(await download.path()));
     assert.deepEqual(output.getPages().map(p=>p.getWidth()),[401,301,302]);
+    const props = output.catalog.lookup(PDFName.of('OCProperties'));
+    assert.ok(props);
+    const off = props.lookup(PDFName.of('D')).lookup(PDFName.of('OFF'));
+    assert.equal(off.get(0),output.getPage(1).node.Resources().lookup(PDFName.of('Properties')).get(PDFName.of('Structure')));
     assert.equal(output.getPage(2).getRotation().angle,90);
 
     await frame.locator('#save:enabled').waitFor();
