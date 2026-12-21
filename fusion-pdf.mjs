@@ -1,0 +1,469 @@
+import * as pdfjs from './vendor/pdf-fusion/pdf.min.mjs';
+
+const root = new URL('./vendor/pdf-fusion/', import.meta.url);
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', root).href;
+const { PDFDocument, PDFName, PDFArray, PDFDict } = globalThis.PDFLib;
+const $ = id => document.getElementById(id);
+const list = $('pages'), input = $('files'), preview = $('preview'), save = $('save'), clear = $('clear'), download = $('download');
+const MAX_BYTES = 80 * 1024 * 1024, MAX_PAGES = 200;
+const documents = new Set();
+let pages = [], selected = null, nextId = 1, busy = false, dragging = null;
+let previewSeq = 0, previewRender, downloadUrl;
+const text = value => $('status').textContent = value;
+const plural = n => n > 1 ? 's' : '';
+const nameKey = x => PDFName.of(x);
+
+function warn(message) {
+  const line = document.createElement('p');
+  line.textContent = message;
+  $('issues').append(line);
+  $('warnings').hidden = false;
+  $('warnings').scrollIntoView({block:'nearest'});
+}
+$('dismiss').onclick = () => {
+  $('issues').replaceChildren();
+  $('warnings').hidden = true;
+};
+function updatePager() {
+  const i = pages.findIndex(p => p.id === selected);
+  $('prev').disabled = busy || i <= 0;
+  $('next').disabled = busy || i < 0 || i >= pages.length - 1;
+  $('preview-title').textContent = i < 0 ? 'Aperçu' : (i+1) + ' / ' + pages.length;
+}
+function step(delta) {
+  const page = pages[pages.findIndex(p => p.id === selected) + delta];
+  if (!page || busy) return;
+  select(page.id);
+  const row = rowFor(page.id);
+  list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+}
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+function invalidateDownload() {
+  $('open-help').hidden = true;
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = null;
+  $('open-pdf').removeAttribute('href');
+  download.hidden = true;
+  if (pages.length) $('size').textContent = '≈ '+formatSize(pages.reduce((n,p)=>n+p.doc.size/p.doc.viewer.numPages,0));
+  download.removeAttribute('href');
+}
+const marked = new Set(), historyStack = [];
+let zoom = 1, sourceIndex = 0;
+const formatSize = bytes => bytes < 1048576 ? Math.ceil(bytes/1024)+' ko' : (bytes/1048576).toFixed(1)+' Mo';
+function batchControls() {
+  $('batch').hidden = $('uncheck').hidden = !marked.size;
+  $('batch').textContent = 'Retirer (' + marked.size + ')';
+  for (const id of ['batch','uncheck','left','right']) $(id).disabled = busy || !pages.length;
+  $('undo').disabled = busy || !historyStack.length;
+}
+function snapshot() {
+  historyStack.push({pages:pages.slice(), selected, checked:[...marked]});
+  if (historyStack.length > 20) historyStack.shift();
+}
+function refreshEdit(message) {
+  invalidateDownload();
+  showPages();
+  void showPreview();
+  text(message);
+}
+function undo() {
+  if (busy || !historyStack.length) return;
+  const last = historyStack.pop();
+  pages = last.pages;
+  selected = last.selected;
+  marked.clear();
+  last.checked.forEach(id => marked.add(id));
+  refreshEdit('Modification annulée.');
+}
+$('undo').onclick = undo;
+$('uncheck').onclick = () => {marked.clear(); showPages();};
+$('batch').onclick = () => remove(selected, true);
+function rotate(delta, id) {
+  if (busy || !pages.length) return;
+  snapshot();
+  const ids = id ? new Set([id]) : marked.size ? marked : new Set([selected]);
+  if (id) selected = id;
+  pages = pages.map(p => ids.has(p.id) ? {...p, turn:(p.turn+delta+360)%360} : p);
+  refreshEdit('Rotation de 90° appliquée à ' + ids.size + ' page' + plural(ids.size) + '.');
+}
+$('left').onclick = () => rotate(-90);
+$('right').onclick = () => rotate(90);
+$('grid').onclick = () => {
+  const grid = document.body.classList.toggle('grid');
+  $('grid').setAttribute('aria-pressed',String(grid));
+  $('grid').textContent = grid ? '◧ Aperçu' : '▦ Grille';
+  rowFor(selected)?.scrollIntoView({block:'nearest'});
+};
+$('scale').oninput = e => document.body.style.setProperty('--tile', e.target.value+'px');
+const split = $('split');
+function resizeRail(percent) {
+  const value = Math.max(0,Math.min(100,Math.round(percent)));
+  document.body.style.setProperty('--rail',value+'%');
+  split.setAttribute('aria-valuenow',value);
+}
+split.onpointerdown = e => {if (e.button===0) split.setPointerCapture(e.pointerId);};
+split.onpointermove = e => {
+  if (!split.hasPointerCapture(e.pointerId)) return;
+  const rect = split.parentElement.getBoundingClientRect();
+  resizeRail(100*(e.clientX-rect.left)/rect.width);
+};
+split.onkeydown = e => {
+  if (['ArrowLeft','ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+    resizeRail(Number(split.getAttribute('aria-valuenow'))+(e.key==='ArrowLeft'?-4:4));
+  }
+};
+split.ondblclick = () => resizeRail(35);
+const view = $('view');
+function fitPreview() {
+  if (!view.clientWidth || preview.hidden) return;
+  const ratio = Math.min((view.clientWidth-22)/preview.width,(view.clientHeight-16)/preview.height);
+  preview.style.width = Math.max(1,preview.width*ratio*zoom)+'px';
+  $('fit').textContent = Math.round(100*zoom)+' %';
+  view.style.touchAction = zoom===1 ? 'pan-y pinch-zoom' : 'auto';
+}
+new ResizeObserver(fitPreview).observe(view);
+$('minus').onclick = () => {zoom=Math.max(.5,zoom-.25); fitPreview();};
+$('plus').onclick = () => {zoom=Math.min(4,zoom+.25); fitPreview();};
+$('fit').onclick = () => {zoom=1; fitPreview();};
+$('full').onclick = () => {
+  const expanded = document.body.classList.toggle('expanded');
+  $('full').textContent = expanded ? '×' : '⛶';
+  $('full').title = expanded ? 'Quitter le plein écran' : 'Plein écran';
+  $('full').setAttribute('aria-label',$('full').title);
+};
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape' && document.body.classList.contains('expanded')) {
+    e.preventDefault(); $('full').click(); return;
+  }
+  if (e.target.matches('input,#split')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key==='z') {e.preventDefault(); undo();}
+  if (e.key==='ArrowRight') step(1);
+  if (e.key==='ArrowLeft') step(-1);
+});
+let swipe;
+view.ontouchstart = e => {swipe = e.touches.length===1 && zoom===1 ? e.touches[0] : null;};
+view.ontouchend = e => {
+  if (!swipe) return;
+  const end=e.changedTouches[0], dx=end.clientX-swipe.clientX;
+  if (Math.abs(dx)>48 && Math.abs(dx)>2*Math.abs(end.clientY-swipe.clientY)) step(dx<0?1:-1);
+  swipe=null;
+};
+
+function controls() {
+  batchControls();
+  if (!downloadUrl) $('size').textContent = pages.length ? '≈ '+formatSize(pages.reduce((n,p)=>n+p.doc.size/p.doc.viewer.numPages,0)) : '';
+  updatePager();
+  input.disabled = busy;
+  document.querySelector('[for="files"]').setAttribute('aria-disabled', String(busy));
+  save.disabled = busy || !pages.length;
+  clear.disabled = busy || (!pages.length && !historyStack.length);
+  $('filename').disabled = busy;
+  $('count').textContent = `${pages.length} page${plural(pages.length)}`;
+  $('rail-empty').hidden = Boolean(pages.length);
+  $('drop-zone').setAttribute('aria-busy', String(busy));
+}
+function button(label, icon, action, disabled) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = icon; b.title = label; b.setAttribute('aria-label', label);
+  b.disabled = Boolean(disabled); b.addEventListener('click', action);
+  return b;
+}
+function rowFor(id) { return list.querySelector(`li[data-id="${id}"]`); }
+function showPages(focus) {
+  const frag = document.createDocumentFragment();
+  pages.forEach((p, i) => {
+    const li = document.createElement('li'); li.dataset.id = p.id;
+    li.classList.toggle('selected', p.id === selected);
+    const name = `${p.doc.name} · p. ${p.index + 1}`;
+    const choose = button(`Page ${i + 1} : ${name}`, '', () => select(p.id), busy);
+    choose.title = name; choose.className = 'select'; choose.setAttribute('aria-pressed', String(p.id === selected));
+    const label = document.createElement('span'); label.className = 'label'; label.textContent = `${i + 1}. ${name}`;
+    if (p.thumb) {
+      const img = new Image(); img.src = p.thumb; img.alt = ''; img.draggable=false;
+      const sheet=document.createElement('span');
+      sheet.className='sheet';
+      img.style.transform='rotate('+p.turn+'deg)';
+      sheet.append(img); choose.append(sheet);
+    }
+    choose.append(label);
+    if (p.warning) choose.append("Aperçu indisponible");
+    const moves = document.createElement('div'); moves.className = 'moves';
+    moves.append(
+      button(`Monter la page ${i + 1}`, '↑', () => move(p.id, i - 1, 'up'), busy || i === 0),
+      button(`Descendre la page ${i + 1}`, '↓', () => move(p.id, i + 1, 'down'), busy || i === pages.length - 1),
+      button(`Retirer la page ${i + 1}`, '×', () => remove(p.id), busy)
+    );
+    const grip = document.createElement('span'); grip.className = 'drag-grip';
+    grip.textContent = '⠿'; grip.title = 'Glisser pour déplacer';
+    grip.setAttribute('aria-hidden', 'true');
+    li.style.setProperty('--source',p.doc.color);
+    const mark = document.createElement('input');
+    mark.type='checkbox'; mark.className='mark'; mark.checked=marked.has(p.id); mark.disabled=busy;
+    mark.setAttribute('aria-label','Sélectionner la page '+(i+1));
+    mark.onchange=()=>{if(mark.checked) marked.add(p.id); else marked.delete(p.id); batchControls();};
+    moves.insertBefore(button('Tourner la page '+(i+1),'↻',()=>rotate(90,p.id),busy),moves.lastChild);
+    li.append(choose, grip, mark, moves); frag.append(li);
+  });
+  list.replaceChildren(frag); controls();
+  if (focus) {
+    const row = rowFor(focus.id);
+    const moveButton = row?.querySelectorAll('.moves button')[focus.direction === 'up' ? 0 : 1];
+    (focus.direction && !moveButton?.disabled ? moveButton : row?.querySelector('.select'))?.focus();
+  }
+}
+function move(id, target, direction) {
+  const from = pages.findIndex(p => p.id === id);
+  if (busy || from < 0 || target < 0 || target >= pages.length || from === target) return;
+  if (!direction && marked.has(id) && marked.has(pages[target].id)) return;
+  snapshot();
+  if (!direction && marked.has(id) && marked.size>1) {
+    const dest = pages[target], group = pages.filter(p=>marked.has(p.id));
+    pages = pages.filter(p=>!marked.has(p.id));
+    target = pages.indexOf(dest) + Number(target>from);
+    pages.splice(target,0,...group);
+  } else {
+    const [page] = pages.splice(from, 1);
+    pages.splice(target, 0, page);
+  }
+  selected=id;
+  void showPreview();
+  invalidateDownload(); showPages({id, direction}); text(`Page déplacée à la position ${target + 1}.`);
+}
+function release(doc) { documents.delete(doc); void doc.task.destroy().catch(() => {}); }
+function remove(id, batch=false) {
+  if (busy) return;
+  const ids=batch ? marked : new Set([id]);
+  const i=pages.findIndex(p=>ids.has(p.id));
+  if (i<0) return;
+  snapshot();
+  pages=pages.filter(p=>!ids.has(p.id));
+  if (ids.has(selected)) selected=pages[Math.min(i,pages.length-1)]?.id ?? null;
+  if(batch) marked.clear(); else marked.delete(id);
+  refreshEdit('Suppression effectuée. Annuler permet de restaurer les pages.');
+}
+function select(id) {
+  selected = id;
+  updatePager();
+  for (const row of list.children) {
+    const on = Number(row.dataset.id) === id;
+    row.classList.toggle('selected', on);
+    row.querySelector('.select').setAttribute('aria-pressed', String(on));
+  }
+  void showPreview();
+}
+// PDF.js can omit oversized images without rejecting the render promise.
+const MAX_PIXELS = 32_000_000;
+function oversized(resources, seen = new Set()) {
+  const objects = resources?.lookup(nameKey('XObject'));
+  if (!objects || seen.has(objects)) return false;
+  seen.add(objects);
+  for (const key of objects.keys()) {
+    const dict = objects.lookup(key)?.dict;
+    if (!dict) continue;
+    const number = k => dict.lookup(nameKey(k))?.asNumber?.();
+    if (number('Width') * number('Height') > MAX_PIXELS ||
+        oversized(dict.lookup(nameKey('Resources')), seen)) return true;
+  }
+  return false;
+}
+async function renderPage(p, canvas, max, onRender) {
+  const page = await p.doc.viewer.getPage(p.index + 1);
+  const base = page.getViewport({scale: 1});
+  const viewport = page.getViewport({rotation:(page.rotate+p.turn)%360, scale: Math.min(3, max / Math.max(base.width, base.height))});
+  canvas.width = Math.max(1, Math.ceil(viewport.width));
+  canvas.height = Math.max(1, Math.ceil(viewport.height));
+  const task = page.render({canvas, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE});
+  onRender?.(task); await task.promise;
+}
+async function showPreview() {
+  const seq = ++previewSeq;
+  previewRender?.cancel();
+  preview.hidden = true;
+  preview.width = preview.height = 1;
+  const p = pages.find(x => x.id === selected);
+  const caption = $('preview-caption');
+  if (!p) { caption.textContent = 'Sélectionne une vignette pour agrandir la page.'; return; }
+  const label = `${p.doc.name} · page ${p.index + 1}`;
+  const canvas = document.createElement('canvas');
+  if (p.warning) { caption.textContent = label + ' · ' + p.warning; return; }
+  caption.textContent = `${label} · Chargement…`;
+  try {
+    await renderPage(p, canvas, 1350, task => { if (seq === previewSeq) previewRender = task; else task.cancel(); });
+    if (seq !== previewSeq) return;
+    preview.width = canvas.width; preview.height = canvas.height;
+    preview.getContext('2d').drawImage(canvas, 0, 0);
+    preview.hidden = false; fitPreview(); view.scrollTo(0,0); caption.textContent = label;
+  } catch {
+    if (seq === previewSeq) caption.textContent = `${label} · Aperçu non disponible`;
+  } finally {
+    canvas.width = canvas.height = 1;
+    if (seq === previewSeq) previewRender = null;
+  }
+}
+
+async function addFiles(files) {
+  if (!files.length) return;
+  if (busy) {
+    for (const file of files) warn(file.name + ' — fichier non ajouté. Une opération est en cours. Réessaie ensuite.');
+    return;
+  }
+  busy = true; showPages();
+
+  historyStack.length=0;
+  for (const doc of documents) if (!pages.some(p=>p.doc===doc)) release(doc);
+  let added = 0, totalSize = [...documents].reduce((sum, d) => sum + d.size, 0);
+  for (const file of files) {
+    let task;
+    try {
+      if (file.size + totalSize > MAX_BYTES) throw new Error('la limite est de 80 Mo au total');
+      if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('ce fichier n’est pas un PDF');
+      text(`Lecture de ${file.name}…`);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) throw new Error('ce fichier n’est pas un PDF valide');
+      const duplicate = [...documents].find(d=>d.size===bytes.length && d.bytes.every((v,i)=>v===bytes[i]));
+      if (duplicate) warn(file.name+' — contenu identique à '+duplicate.name+'. Les deux exemplaires sont inclus.');
+      let source;
+      try { source = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true }); }
+      catch (e) { throw new Error(e?.name === 'EncryptedPDFError' || /encrypt/i.test(e?.message ?? '') ? 'le PDF est protégé; utilise une copie non protégée' : 'le PDF est illisible ou endommagé'); }
+      const size = source.getPageCount();
+      if (!size) throw new Error('ce PDF ne contient aucune page');
+      if (size + pages.length > MAX_PAGES) throw new Error('la limite est de 200 pages au total');
+      if (source.catalog.getAcroForm() && (source.getForm().hasXFA() || source.getForm().getFields().length)) throw new Error('les formulaires PDF et signatures numériques ne sont pas pris en charge');
+      task = pdfjs.getDocument({
+        data: bytes.slice(), enableXfa: false, isEvalSupported: false, stopAtErrors: true,
+        cMapUrl: new URL('cmaps/', root).href, cMapPacked: true,
+        wasmUrl: new URL('wasm/', root).href, standardFontDataUrl: new URL('standard_fonts/', root).href,
+        iccUrl: new URL('iccs/', root).href, maxImageSize: MAX_PIXELS, canvasMaxAreaInBytes: 16_777_216,
+      });
+      const viewer = await task.promise;
+      if (viewer.numPages !== size) throw new Error('le nombre de pages ne concorde pas');
+      const doc = { bytes, color:'hsl('+((205+sourceIndex++*137)%360)+' 74% 43%)', name: file.name, source, viewer, task, size: file.size };
+      documents.add(doc); totalSize += file.size; task = null;
+      for (let i = 0; i < size; i++) {
+        const p = { id: nextId++, turn:0, index: i, doc };
+        const canvas = document.createElement('canvas');
+        try {
+          if (oversized(source.getPage(i).node.Resources())) throw new Error();
+          await renderPage(p, canvas, 220); p.thumb = canvas.toDataURL('image/png'); }
+        catch {
+          p.warning = 'Aperçu indisponible. Page conservée dans le PDF.';
+          warn(file.name + ' · page ' + (i+1) + ' — ' + p.warning);
+        }
+        finally { canvas.width = canvas.height = 1; }
+        pages.push(p); added++;
+      }
+    } catch (err) {
+      warn(`${file.name} : ${err.message || 'impossible d’ouvrir le PDF'}.`);
+      if (task) await task.destroy().catch(() => {});
+    }
+  }
+  if (added) invalidateDownload();
+  if (!selected) selected = pages[0]?.id ?? null;
+  busy = false; showPages(); void showPreview();
+  text(`${added} page${plural(added)} ajoutée${plural(added)}.`.trim());
+}
+
+const supportedAnnotations = new Set(['/Text','/FreeText','/Line','/Square','/Circle','/Polygon','/PolyLine','/Highlight','/Underline','/Squiggly','/StrikeOut','/Stamp','/Caret','/Ink']);
+function keepStaticAnnotations(page) {
+  page.node.delete(nameKey('AA'));
+  const annots = page.node.lookupMaybe(nameKey('Annots'), PDFArray);
+  if (!annots) return;
+  for (let i = annots.size() - 1; i >= 0; i--) {
+    const ann = annots.lookupMaybe(i, PDFDict);
+    const subtype = ann?.get(nameKey('Subtype'))?.toString();
+    if (!ann || !supportedAnnotations.has(subtype)) { annots.remove(i); continue; }
+    for (const k of ['A','AA','JS','Popup','Parent','IRT','FS','Sound','Movie','RichMediaContent']) ann.delete(nameKey(k));
+  }
+}
+async function exportPDF() {
+  if (busy || !pages.length) return;
+  const ordered = pages.slice();
+  const basename = $('filename').value.trim().replace(/\.pdf$/i,'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/g,'') || 'PDF-combine';
+  busy = true; showPages(); invalidateDownload(); text('Assemblage du PDF…');
+  try {
+    const out = await PDFDocument.create();
+    for (let i = 0; i < ordered.length;) {
+      const { doc } = ordered[i];
+      const indices = [];
+      do { indices.push(ordered[i++].index); } while (i < ordered.length && ordered[i].doc === doc);
+      const copies = await out.copyPages(doc.source, indices);
+      for (const page of copies) {
+        const turn = ordered[out.getPageCount()].turn;
+        if (turn) page.setRotation(globalThis.PDFLib.degrees((page.getRotation().angle+turn)%360));
+        keepStaticAnnotations(page);
+        out.addPage(page);
+      }
+    }
+    const bytes = await out.save({updateFieldAppearances: false});
+    downloadUrl = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
+    download.href = downloadUrl; download.download = `${basename}.pdf`; download.hidden = false;
+    $('open-help').hidden = false;
+    $('open-pdf').href = downloadUrl;
+    $('size').textContent = formatSize(bytes.length);
+    download.click();
+    text(`PDF prêt : ${ordered.length} page${plural(ordered.length)}. Si le téléchargement ne démarre pas, utilise « Télécharger à nouveau ».`);
+  } catch (err) {
+    text(`Impossible de créer le PDF : ${err.message || 'erreur de lecture'}.`);
+  } finally { busy = false; showPages(); save.focus(); }
+}
+input.addEventListener('change', () => { const files = [...input.files]; input.value = ''; void addFiles(files); });
+const drop = $('drop-zone');
+drop.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!busy) drop.classList.add('is-drop'); } });
+drop.addEventListener('dragleave', () => drop.classList.remove('is-drop'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('is-drop'); void addFiles([...e.dataTransfer.files]); });
+list.addEventListener('pointerdown', e => {
+  const grip = e.target.closest('.drag-grip,.select'), row = grip?.closest('li');
+  if (busy || !row || e.button !== 0 || e.pointerType==='touch') return;
+  e.preventDefault();
+  dragging = {x:e.clientX,y:e.clientY,id:Number(row.dataset.id), pointer:e.pointerId};
+  grip.setPointerCapture(e.pointerId);
+});
+list.addEventListener('pointermove', e => {
+  if (e.pointerId !== dragging?.pointer) return;
+  if (!dragging.active && Math.hypot(e.clientX-dragging.x,e.clientY-dragging.y)<5) return;
+  if (!dragging.active) {
+    dragging.active=true;
+    rowFor(dragging.id)?.classList.add('moving');
+    requestAnimationFrame(scrollDrag);
+  }
+  dragging.x=e.clientX;
+  dragging.y=e.clientY;
+});
+function scrollDrag() {
+  if (!dragging?.active) return;
+  const e={clientX:dragging.x,clientY:dragging.y};
+  requestAnimationFrame(scrollDrag);
+  const bounds = list.getBoundingClientRect();
+  if (e.clientX >= bounds.left && e.clientX <= bounds.right) {
+    if (e.clientY < bounds.top + 24) list.scrollTop -= 9;
+    if (e.clientY > bounds.bottom - 24) list.scrollTop += 9;
+  }
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('#pages > li');
+  for (const row of list.children) row.classList.toggle('drag-target', row === target);
+}
+function finishDrag(e) {
+  if (e.pointerId !== dragging?.pointer) return;
+  const {id:source,active} = dragging;
+  rowFor(source)?.classList.remove('moving');
+  dragging = null;
+  list.querySelector('.drag-target')?.classList.remove('drag-target');
+  if (!active || e.type !== 'pointerup') return;
+  const id = Number(document.elementFromPoint(e.clientX, e.clientY)?.closest('#pages > li')?.dataset.id);
+  move(source, pages.findIndex(p => p.id === id));
+}
+for (const type of ['pointerup','pointercancel','lostpointercapture']) list.addEventListener(type, finishDrag);
+for (const type of ['dragover','drop']) document.addEventListener(type, e => { if (!e.dataTransfer.types.includes('Files') || e.defaultPrevented) return;
+  e.preventDefault();
+  if (type === 'drop') void addFiles([...e.dataTransfer.files]); });
+clear.addEventListener('click', () => {
+  historyStack.length=0; marked.clear();
+  $('dismiss').click();
+  selected = null; pages = []; invalidateDownload(); void showPreview();
+  for (const doc of documents) release(doc);
+  showPages(); input.focus(); text('Tous les PDF ont été retirés de l’outil.');
+});
+$('filename').addEventListener('input', invalidateDownload);
+save.addEventListener('click', () => void exportPDF());
+showPages();
