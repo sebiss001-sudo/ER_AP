@@ -101,6 +101,15 @@ async function scenarios(browser, base) {
     const off = props.lookup(PDFName.of('D')).lookup(PDFName.of('OFF'));
     assert.equal(off.get(0),output.getPage(1).node.Resources().lookup(PDFName.of('Properties')).get(PDFName.of('Structure')));
   });
+  await scenario('04-zoom', async ({page,frame,input,a,b,form})=>{
+    const plan = await PDFDocument.create();
+    plan.addPage([2592,3456]).drawText('2 mm', {size:5.67,x:250,y:450});
+    await input.setInputFiles([{...a,buffer:Buffer.from(await plan.save())}]);
+    await frame.locator('#preview:visible').waitFor();
+    await frame.locator('#plus').evaluate(btn=>{for(let i=0;i<12;i++)btn.click();});
+    await frame.locator('#preview[height="5400"]').waitFor({timeout:5000});
+    assert.equal(await frame.locator('#preview').getAttribute('width'),'4050');
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {

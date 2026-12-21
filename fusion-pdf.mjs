@@ -126,9 +126,19 @@ function fitPreview() {
   view.style.touchAction = zoom===1 ? 'pan-y pinch-zoom' : 'auto';
 }
 new ResizeObserver(fitPreview).observe(view);
-$('minus').onclick = () => {zoom=Math.max(.5,zoom-.25); fitPreview();};
-$('plus').onclick = () => {zoom=Math.min(4,zoom+.25); fitPreview();};
-$('fit').onclick = () => {zoom=1; fitPreview();};
+let zoomTimer;
+function setZoom(value) {
+  const x = (view.scrollLeft + view.clientWidth/2) / view.scrollWidth;
+  const y = (view.scrollTop + view.clientHeight/2) / view.scrollHeight;
+  zoom = value;
+  fitPreview();
+  view.scrollTo(x*view.scrollWidth-view.clientWidth/2, y*view.scrollHeight-view.clientHeight/2);
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => showPreview(true), 150);
+}
+$('minus').onclick = () => setZoom(Math.max(.5,zoom-.25));
+$('plus').onclick = () => setZoom(Math.min(4,zoom+.25));
+$('fit').onclick = () => setZoom(1);
 $('full').onclick = () => {
   const expanded = document.body.classList.toggle('expanded');
   $('full').textContent = expanded ? '×' : '⛶';
@@ -274,17 +284,18 @@ function oversized(resources, seen = new Set()) {
 async function renderPage(p, canvas, max, onRender) {
   const page = await p.doc.viewer.getPage(p.index + 1);
   const base = page.getViewport({scale: 1});
-  const viewport = page.getViewport({rotation:(page.rotate+p.turn)%360, scale: Math.min(3, max / Math.max(base.width, base.height))});
+  const viewport = page.getViewport({rotation:(page.rotate+p.turn)%360, scale: Math.min(
+    max / Math.max(base.width, base.height), Math.sqrt(23985000 / (base.width * base.height)))});
   canvas.width = Math.max(1, Math.ceil(viewport.width));
   canvas.height = Math.max(1, Math.ceil(viewport.height));
   const task = page.render({canvas, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE});
   onRender?.(task); await task.promise;
 }
-async function showPreview() {
+async function showPreview(refine=false) {
+  clearTimeout(zoomTimer);
   const seq = ++previewSeq;
   previewRender?.cancel();
-  preview.hidden = true;
-  preview.width = preview.height = 1;
+  if (!refine) { preview.hidden = true; preview.width = preview.height = 1; }
   const p = pages.find(x => x.id === selected);
   const caption = $('preview-caption');
   if (!p) { caption.textContent = 'Sélectionne une vignette pour agrandir la page.'; return; }
@@ -293,11 +304,11 @@ async function showPreview() {
   if (p.warning) { caption.textContent = label + ' · ' + p.warning; return; }
   caption.textContent = `${label} · Chargement…`;
   try {
-    await renderPage(p, canvas, 1350, task => { if (seq === previewSeq) previewRender = task; else task.cancel(); });
+    await renderPage(p, canvas, Math.min(6000,1350*zoom*devicePixelRatio), task => { if (seq === previewSeq) previewRender = task; else task.cancel(); });
     if (seq !== previewSeq) return;
     preview.width = canvas.width; preview.height = canvas.height;
     preview.getContext('2d').drawImage(canvas, 0, 0);
-    preview.hidden = false; fitPreview(); view.scrollTo(0,0); caption.textContent = label;
+    preview.hidden = false; fitPreview(); if (!refine) view.scrollTo(0,0); caption.textContent = label;
   } catch {
     if (seq === previewSeq) caption.textContent = `${label} · Aperçu non disponible`;
   } finally {
