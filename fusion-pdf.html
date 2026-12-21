@@ -19,17 +19,26 @@
   <div class="bar" id="drop-zone">
     <label class="button primary" for="files" aria-disabled="true">Ajouter des PDF</label>
     <input id="files" type="file" accept=".pdf,application/pdf" multiple disabled>
+    <button id="all" disabled>Tout sélectionner</button>
     <button id="position" disabled>Déplacer vers…</button>
     <button id="grid" aria-pressed="false">▦ Grille</button>
     <button id="undo" disabled>↶ Annuler</button>
     <button id="left" title="Tourner de 90° à gauche" aria-label="Tourner à gauche">↺</button>
     <button id="right" title="Tourner de 90° à droite" aria-label="Tourner à droite">↻</button>
+    <button id="sign" disabled>Signature</button>
+    <button id="extract" disabled>Extraire</button>
     <button id="batch" hidden></button><button id="uncheck" hidden>Désélectionner</button>
     <button type="button" id="clear" disabled>Tout retirer</button>
   </div>
   <aside id="warnings" hidden><button id="dismiss">Fermer</button><strong>À vérifier</strong><div id="issues" role="alert"></div></aside>
   <div class="workspace">
     <section class="rail" aria-labelledby="rail-title">
+      <div class="modes" role="group" aria-label="Organisation">
+        <button id="tiles" aria-pressed="true">Vignettes</button>
+        <button id="titles" aria-pressed="false">Documents</button>
+        <button id="outlines" aria-pressed="false">Signets</button>
+      </div>
+      <div id="panel" hidden></div>
       <div class="rail-title"><h2 id="rail-title">Pages</h2><input id="scale" aria-label="Taille des vignettes" type="range" min="136" max="340" value="184"><span id="count">0 page</span></div>
       <ol id="pages"></ol>
       <p id="rail-empty">Les pages apparaîtront ici, dans l’ordre du PDF final.</p>
@@ -41,7 +50,7 @@
       <button id="next" aria-label="Page suivante">→</button><button id="minus" aria-label="Réduire">−</button><button id="fit">100 %</button><button id="plus" aria-label="Agrandir">+</button>
       <button id="full" aria-label="Plein écran" title="Plein écran">⛶</button></nav>
       <p id="preview-caption">Sélectionne une vignette pour agrandir la page.</p>
-      <div id="view"><canvas id="preview" hidden aria-label="Aperçu de la page"></canvas></div>
+      <div id="view"><div id="sheet"><canvas id="preview" hidden aria-label="Aperçu de la page"></canvas><div id="stamp" hidden><img alt="Signature" draggable="false"><button id="resize" aria-label="Redimensionner la signature">⤡</button><button id="erase" aria-label="Retirer la signature">×</button></div></div></div>
     </section>
   </div>
   <div class="status" id="status" role="status" aria-live="polite">Les fichiers d’origine ne sont ni modifiés ni téléversés. PDF non protégés, formulaires à aplatir : 80 Mio et 200 pages au total.</div>
@@ -52,5 +61,21 @@
   </footer>
   <p id="open-help" hidden>Si le téléchargement ne démarre pas, <a id="open-pdf" target="_blank" rel="noopener">ouvre le PDF</a> et utilise le menu Fichier du navigateur.</p>
 </main>
+<dialog id="signature">
+  <form method="dialog">
+    <h2>Signature visuelle</h2>
+    <p>Trace ta signature ou choisis une image PNG.</p>
+    <canvas id="ink" width="960" height="300" aria-label="Zone de tracé"></canvas>
+    <div class="tools"><input type="file" id="png" accept="image/png"><button type="button" id="blank">Effacer</button></div>
+    <label>Nom facultatif <input id="signer" maxlength="60" autocomplete="off"></label>
+    <label><input type="checkbox" id="dated"> Ajouter la date du jour</label>
+    <label><input type="checkbox" id="remember"> Mémoriser sur cet appareil (chiffré)</label>
+    <p id="lifetime">Sans mémorisation, fermer ou actualiser l’outil efface la signature. Exporte ton PDF avant de quitter.</p>
+    <button id="forget" type="button" hidden>Oublier la signature mémorisée</button>
+    <label><input type="checkbox" id="multiple"> Appliquer aux pages cochées</label>
+    <p id="sign-error" role="alert"></p>
+    <div class="tools"><button value="cancel">Annuler</button><button type="button" class="primary" id="place">Placer dans l’aperçu</button></div>
+  </form>
+</dialog>
 </body>
 </html>
