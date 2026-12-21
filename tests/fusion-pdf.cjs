@@ -59,6 +59,30 @@ async function scenarios(browser, base) {
     const mixed = await exportSize([500,401,501,502,503]);
     assert.ok(Math.abs(mixed/grouped-1)<=0.05, grouped+' / '+mixed);
   });
+  await scenario('02-navigation', async ({page,frame,input,a,b,form})=>{
+    const {PDFName,PDFString} = require('../vendor/pdf-fusion/pdf-lib.min.js');
+    const nav = await PDFDocument.load(b.buffer);
+    const uri = 'https://example.invalid/plan';
+    nav.getPage(0).node.set(PDFName.of('Annots'),nav.context.obj([
+      {Type:'Annot',Subtype:'Link',Rect:[0,0,80,20],A:{S:'URI',URI:PDFString.of(uri)}},
+      {Type:'Annot',Subtype:'Link',Rect:[0,0,80,20],Dest:[nav.getPage(0).ref,'Fit']}
+    ]));
+    b.buffer = Buffer.from(await nav.save());
+    await input.setInputFiles([b,a]);
+    await frame.locator('#filename').fill('Reçus fictifs');
+    const exported = page.waitForEvent('download');
+    await frame.locator('#save:enabled').click();
+    const output = await PDFDocument.load(await fs.readFile(await (await exported).path()));
+    assert.equal(output.getTitle(),'Reçus fictifs');
+    const lookup = (obj,key)=>obj.lookup(PDFName.of(key));
+    const tree = lookup(output.catalog,'Outlines');
+    assert.equal(lookup(tree,'Count').asNumber(),2);
+    assert.equal(lookup(lookup(tree,'First'),'Title').decodeText(),'B');
+    assert.equal(lookup(lookup(tree,'Last'),'Dest').get(0),output.getPage(1).ref);
+    const links = output.getPage(0).node.Annots();
+    assert.equal(links.size(),1);
+    assert.equal(lookup(lookup(links.lookup(0),'A'),'URI').decodeText(),uri);
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
