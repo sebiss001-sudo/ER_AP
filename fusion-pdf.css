@@ -109,6 +109,11 @@ nav{gap:2px}nav button{padding:3px}
 .panel-row button{padding:4px;border-color:transparent;font-size:13px}
 .panel-row button:first-child{text-align:left;flex:1;min-width:70px;overflow-wrap:anywhere}
 .panel-row.active{outline:2px solid #2386d0}
+.block-label{cursor:grab;user-select:none}
+.block-grip{display:inline-block;padding:4px 9px 4px 2px;font-size:18px;vertical-align:middle;color:#526b85;touch-action:none}
+.moving .block-label{cursor:grabbing}
+.panel-row.drop-above{box-shadow:0 -4px #006abd}
+.panel-row.drop-below{box-shadow:0 4px #006abd}
 li:has(.mark:checked){background:#cbe8ff}
 #sheet{position:relative;width:fit-content;margin:0 auto 12px}
 #sheet #preview{margin:0}

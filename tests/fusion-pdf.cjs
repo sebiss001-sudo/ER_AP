@@ -35,6 +35,39 @@ async function scenarios(browser, base) {
       console.log('PASS',name);
     } finally { await page.close(); }
   }
+  await scenario('documents-glisser', async ({page,input,a,b})=>{
+    await input.setInputFiles([a,b,await file('C.pdf',[501])]);
+    await page.locator('#save:enabled').waitFor();
+    await page.locator('#titles').click();
+    const labels=page.locator('.block-label');
+    const order=async()=> (await labels.allInnerTexts()).map(t=>t.match(/[ABC]\.pdf/)[0]);
+    await labels.first().dragTo(labels.last());
+    assert.deepEqual(await order(),['B.pdf','C.pdf','A.pdf']);
+    const download=page.waitForEvent('download');
+    await page.locator('#save').click();
+    const pdf=await PDFDocument.load(await fs.readFile(await (await download).path()));
+    assert.deepEqual(pdf.getPages().map(p=>p.getWidth()),[401,501,301,302]);
+    await page.locator('#undo').click();
+    assert.deepEqual(await order(),['A.pdf','B.pdf','C.pdf']);
+    await page.locator('.block-grip').last().dragTo(labels.first());
+    assert.deepEqual(await order(),['C.pdf','A.pdf','B.pdf']);
+    await labels.nth(1).click();
+    assert.equal(await page.locator('#preview-title').innerText(),'2 / 4');
+  });
+  await scenario('documents-tactile', async ({page,input,a,b})=>{
+    await input.setInputFiles([a,b]);
+    await page.locator('#save:enabled').waitFor();
+    await page.locator('#titles').click();
+    const grips=page.locator('.block-grip');
+    const from=await grips.first().boundingBox(), to=await grips.last().boundingBox();
+    const session=await page.context().newCDPSession(page);
+    const touch=(type,y)=>session.send('Input.dispatchTouchEvent',{type,
+      touchPoints:y===undefined ? [] : [{x:from.x+8,y}]});
+    await touch('touchStart',from.y+10);
+    await touch('touchMove',to.y+10);
+    await touch('touchEnd');
+    assert.match(await page.locator('.block-label').first().innerText(),/B.pdf/);
+  },{touch:true});
   await scenario('atelier-selection', async ({page,input,b})=>{
     const plans=await file('Étage.pdf',Array.from({length:100},(_,i)=>500+i));
     await input.setInputFiles([plans,b]);
