@@ -366,9 +366,22 @@ async function addFiles(files, saved=null) {
       const size = source.getPageCount();
       if (!size) throw new Error('ce PDF ne contient aucune page');
       if (size > MAX_PAGES || (!saved && size + pages.length > MAX_PAGES)) throw new Error('la limite est de 200 pages au total');
-      if (source.catalog.getAcroForm() && (source.getForm().hasXFA() || source.getForm().getFields().length)) throw new Error('les formulaires PDF et signatures numériques ne sont pas pris en charge');
+      const acro = source.catalog.getAcroForm();
+      if (source.catalog.has(nameKey('Perms')) || acro?.dict.has(nameKey('SigFlags')) ||
+          acro?.getAllFields().some(([field]) => field.dict.lookup(nameKey('FT'))?.toString()==='/Sig')) {
+        throw new Error('la fusion invaliderait la signature numérique');
+      }
+      if (acro?.dict.has(nameKey('XFA'))) throw new Error('les formulaires XFA ne sont pas pris en charge');
+      let previewBytes = bytes;
+      if (acro && source.getForm().getFields().length) {
+        if (!saved && !confirm(file.name+' — Aplatir le formulaire ? Les champs ne seront plus modifiables.')) {
+          throw new Error('ajout annulé pour les formulaires modifiables');
+        }
+        source.getForm().flatten();
+        previewBytes = await source.save();
+      }
       task = pdfjs.getDocument({
-        data: bytes.slice(), enableXfa: false, isEvalSupported: false, stopAtErrors: true,
+        data: previewBytes.slice(), enableXfa: false, isEvalSupported: false, stopAtErrors: true,
         cMapUrl: new URL('cmaps/', root).href, cMapPacked: true,
         wasmUrl: new URL('wasm/', root).href, standardFontDataUrl: new URL('standard_fonts/', root).href,
         iccUrl: new URL('iccs/', root).href, maxImageSize: MAX_PIXELS, canvasMaxAreaInBytes: 16_777_216,

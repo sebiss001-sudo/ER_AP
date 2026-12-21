@@ -134,6 +134,30 @@ async function scenarios(browser, base) {
     assert.match(await page.locator('li').first().innerText(),/B.pdf/);
     assert.match(await page.locator('li').last().innerText(),/A.pdf/);
   }, {touch:true});
+  await scenario('08-aplatir', async ({page,frame,input,a,b,form})=>{
+    const filled = await PDFDocument.load(form.buffer);
+    filled.getForm().getTextField('fiction').setText('Montréal');
+    let question;
+    page.once('dialog', async dialog=>{question=dialog.message(); await dialog.accept();});
+    await input.setInputFiles([{...form,buffer:Buffer.from(await filled.save({updateFieldAppearances:false}))}]);
+    await frame.locator('#files:enabled').waitFor({state:'attached'});
+    assert.match(question || '',/Aplatir le formulaire/);
+    const result = page.waitForEvent('download');
+    await frame.locator('#save:enabled').click();
+    const flat = await PDFDocument.load(await fs.readFile(await (await result).path()));
+    assert.equal(flat.getForm().getFields().length,0);
+    assert.ok(flat.getPage(0).node.Resources().get(require('../vendor/pdf-fusion/pdf-lib.min.js').PDFName.of('XObject')));
+    const key = require('../vendor/pdf-fusion/pdf-lib.min.js').PDFName.of;
+    const fields = filled.catalog.getAcroForm().dict;
+    fields.set(key('XFA'),filled.context.obj([]));
+    await input.setInputFiles([{...form,buffer:Buffer.from(await filled.save({updateFieldAppearances:false}))}]);
+    await frame.getByText(/Formulaire.pdf.*XFA/).waitFor();
+    fields.delete(key('XFA'));
+    fields.set(key('SigFlags'),filled.context.obj(3));
+    await input.setInputFiles([{...form,buffer:Buffer.from(await filled.save({updateFieldAppearances:false}))}]);
+    await frame.getByText(/Formulaire.pdf.*signature numérique/).waitFor();
+    assert.equal(await frame.locator('#count').innerText(),'1 page');
+  });
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
