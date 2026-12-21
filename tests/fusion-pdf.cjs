@@ -122,6 +122,18 @@ async function scenarios(browser, base) {
     assert.equal(await frame.locator('#count').innerText(),'2 pages');
     assert.doesNotMatch(await frame.locator('#pages').innerText(),/B.pdf/);
   });
+  await scenario('07-deplacer', async ({page,frame,input,a,b,form})=>{
+    await input.setInputFiles([a,b]);
+    await frame.getByText('3 pages',{exact:true}).waitFor();
+    await frame.getByRole('button',{name:'Monter la page 3'}).click();
+    await page.locator('.mark').nth(1).check();
+    await page.locator('.mark').nth(2).check();
+    assert.equal(await page.locator('#position').count(),1);
+    page.once('dialog', dialog=>dialog.accept('1'));
+    await page.locator('#position').tap();
+    assert.match(await page.locator('li').first().innerText(),/B.pdf/);
+    assert.match(await page.locator('li').last().innerText(),/A.pdf/);
+  }, {touch:true});
 }
 async function run() {
   const server = http.createServer(async (req,res) => {
